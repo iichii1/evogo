@@ -834,14 +834,20 @@ func schedulePresenceUpdates(mycli *MyClient) {
 
 			// alwaysOnline pode ter sido desligado depois do connect (#55).
 			if !instance.AlwaysOnline {
-				mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] alwaysOnline disabled, stopping presence updates", mycli.userID)
-				if err := mycli.WAClient.SendPresence(context.Background(), types.PresenceUnavailable); err != nil {
+				mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] alwaysOnline disabled, keeping presence watcher for later re-enable", mycli.userID)
+				if err := sendPresenceForAlwaysOnline(mycli.WAClient, false); err != nil {
 					mycli.loggerWrapper.GetLogger(mycli.userID).LogWarn("[%s] Failed to send unavailable presence %v", mycli.userID, err)
 				}
-				return
+				ticker.Stop()
+				ticker = time.NewTicker(time.Minute)
+				continue
 			}
 
-			processPresenceUpdates(mycli)
+			if !processPresenceUpdates(mycli) {
+				ticker.Stop()
+				ticker = time.NewTicker(time.Minute)
+				continue
+			}
 
 			ticker.Stop()
 			randomInterval := time.Duration(1+rand.Intn(3)) * time.Hour
@@ -854,13 +860,13 @@ func schedulePresenceUpdates(mycli *MyClient) {
 	}
 }
 
-func processPresenceUpdates(mycli *MyClient) {
+func processPresenceUpdates(mycli *MyClient) bool {
 	now := time.Now()
 	location, _ := time.LoadLocation("America/Sao_Paulo")
 	nowSp := now.In(location)
 
 	if nowSp.Hour() >= 1 && nowSp.Hour() < 24 {
-		err := mycli.WAClient.SendPresence(context.Background(), types.PresenceUnavailable)
+		err := sendPresenceForAlwaysOnline(mycli.WAClient, false)
 		if err != nil {
 			mycli.loggerWrapper.GetLogger(mycli.userID).LogError("[%s] Failed to set presence as unavailable %v", mycli.userID, err)
 		} else {
@@ -869,13 +875,22 @@ func processPresenceUpdates(mycli *MyClient) {
 
 		time.Sleep(time.Duration(1+rand.Intn(5)) * time.Second)
 
-		err = mycli.WAClient.SendPresence(context.Background(), types.PresenceAvailable)
+		instance, readErr := mycli.instanceRepository.GetInstanceByID(mycli.userID)
+		if readErr != nil || !instance.AlwaysOnline {
+			if err := sendPresenceForAlwaysOnline(mycli.WAClient, false); err != nil {
+				mycli.loggerWrapper.GetLogger(mycli.userID).LogWarn("[%s] Failed to restore unavailable presence %v", mycli.userID, err)
+			}
+			return false
+		}
+
+		err = sendPresenceForAlwaysOnline(mycli.WAClient, true)
 		if err != nil {
 			mycli.loggerWrapper.GetLogger(mycli.userID).LogError("[%s] Failed to set presence as available %v", mycli.userID, err)
 		} else {
 			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Marked self as available", mycli.userID)
 		}
 	}
+	return true
 }
 
 // handleQRCodes forwards a batch of QR codes (events.QR.Codes) to the manager,
@@ -3041,6 +3056,14 @@ func (w whatsmeowService) UpdateInstanceAdvancedSettings(instanceId string) erro
 
 	// Atualiza a instância no MyClient com as advanced settings atualizadas
 	myClient.Instance = instance
+	if myClient.WAClient != nil && myClient.WAClient.IsConnected() {
+		if instance.AlwaysOnline {
+			myClient.startPresenceUpdates()
+		}
+		if err := sendPresenceForAlwaysOnline(myClient.WAClient, instance.AlwaysOnline); err != nil {
+			w.loggerWrapper.GetLogger(instanceId).LogWarn("[%s] Could not apply online presence immediately: %v", instanceId, err)
+		}
+	}
 
 	w.loggerWrapper.GetLogger(instanceId).LogInfo("[%s] Advanced settings updated in runtime successfully", instanceId)
 	return nil

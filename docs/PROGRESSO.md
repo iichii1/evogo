@@ -170,6 +170,10 @@ Os novos envios aceitam `expiration` e `quoted`. O `SendContact` deixou de impri
 
 Estes formatos foram montados a partir do protobuf da whatsmeow, sem helper dela: só o aparelho prova que aparecem certo (seção 9 do roteiro). O que for recusado ou aparecer errado volta para "O que falta".
 
+### Fase 14: presença temporária para o Atendimento (2026-11-11)
+
+Ao atualizar `alwaysOnline` numa sessão conectada, a EvoGo aplica a presença correspondente imediatamente (`available` ao ativar, `unavailable` ao desativar), em vez de esperar até um minuto pelo próximo ciclo. A rotina de presença continua observando a configuração depois de desligada, para uma abertura seguinte do Atendimento poder reativá-la sem reconectar. Durante o ciclo de indisponibilidade, uma atualização concorrente da configuração é relida antes de voltar para `available`, evitando ficar online depois que a concessão terminou. O Whatsflow usa esse comportamento para a concessão temporária de uma conversa aberta.
+
 ### Mudanças de comportamento a conhecer
 
 - Depois de um timeout de QR, a instância fica parada até um novo `/instance/connect`. Antes gerava QR de novo para sempre.
@@ -187,6 +191,7 @@ Estes formatos foram montados a partir do protobuf da whatsmeow, sem helper dela
 - (Fase 11) Quem assina `CONNECTION`, `MESSAGE`, `CALL` ou `CONTACT` passa a receber os eventos novos dessas categorias e precisa ignorar o que não conhece. O Whatsflow já ignora.
 - (Fase 11) Uma mensagem que não decifra gera um pedido ao celular da própria conta.
 - (Fase 10) Com `SEND_QUEUE_MIN_INTERVAL_MS` maior que zero, as rotas `/send/*` podem demorar até `SEND_QUEUE_MAX_WAIT_SECONDS` e passam a responder 429 quando a fila enche.
+- (Fase 14) Atualizar `alwaysOnline` numa sessão conectada muda a presença do WhatsApp imediatamente. Desligar e ligar a opção numa sessão em uso não exige reconexão.
 
 ### O que NÃO foi validado com WhatsApp real
 
