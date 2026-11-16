@@ -114,6 +114,13 @@ Só com as instâncias de teste, poucas mensagens. Conferir nos dois aparelhos, 
 - [ ] `/send/groupInvite` com `code` do `AddRequest` e com o código de um link comum: anotar qual abre o grupo.
 - [ ] `/send/requestPhone`: o aparelho mostra o pedido? Ao aceitar, o que chega no webhook?
 
+## 10. Fase 15: agenda do WhatsApp
+
+- [ ] Usar o token de uma das duas instâncias de teste e o telefone confirmado da outra. Conferir que o contato ainda não está salvo na agenda da primeira conta.
+- [ ] Enviar `POST /user/contacts` com os campos `number` e `name`. Após `saved`, conferir o nome em `GET /user/contacts` e no WhatsApp do aparelho principal da primeira conta.
+- [ ] Repetir a chamada com outro nome. Esperar `already_saved` e o nome original. Conferir a agenda da segunda conta e remover pelo aparelho apenas o cadastro criado durante o ensaio.
+- [ ] Registrar os estados observados e a versão ensaiada. O registro exclui token, telefone e nome do contato.
+
 ## Fora do roteiro
 
 O passkey (#172), o nono dígito (#214), os botões e listas antigos (#170, #59, #71, #110) e o QR que não gera (#85, #148, #186) não foram corrigidos. Também ficaram de fora o resultado vazio de enquete (#60), a miniatura grande de link (#103), o carrossel em dois balões (#69) e o timer de mensagens temporárias (#79): o motivo de cada um está em [PROGRESSO.md](PROGRESSO.md), seção "O que falta".

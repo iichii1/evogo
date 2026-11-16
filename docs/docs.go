@@ -4880,6 +4880,69 @@ const docTemplate = `{
                         }
                     }
                 }
+            },
+            "post": {
+                "description": "Saves a name for an international phone number. An existing contact is preserved. Success reports what the instance reads from WhatsApp app state.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "User"
+                ],
+                "summary": "Add a contact to the WhatsApp address book",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Instance token",
+                        "name": "apikey",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Phone digits with country and area code, and contact name",
+                        "name": "contact",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/github_com_evolution-foundation_evolution-go_pkg_user_service.AddContactRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "data.status is saved or already_saved",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid contact",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
+                    "401": {
+                        "description": "Invalid instance token",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
+                    "502": {
+                        "description": "Contact save unconfirmed",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
+                    "503": {
+                        "description": "Contact book unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    }
+                }
             }
         },
         "/user/disappearing": {
@@ -6934,6 +6997,21 @@ const docTemplate = `{
                     "$ref": "#/definitions/github_com_evolution-foundation_evolution-go_pkg_sendMessage_service.QuotedStruct"
                 },
                 "text": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_evolution-foundation_evolution-go_pkg_user_service.AddContactRequest": {
+            "type": "object",
+            "required": [
+                "name",
+                "number"
+            ],
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "number": {
                     "type": "string"
                 }
             }

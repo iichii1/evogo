@@ -1195,6 +1195,16 @@ definitions:
       text:
         type: string
     type: object
+  github_com_evolution-foundation_evolution-go_pkg_user_service.AddContactRequest:
+    properties:
+      name:
+        type: string
+      number:
+        type: string
+    required:
+    - name
+    - number
+    type: object
   github_com_evolution-foundation_evolution-go_pkg_user_service.BlockStruct:
     properties:
       number:
@@ -11204,6 +11214,49 @@ paths:
           schema:
             $ref: '#/definitions/gin.H'
       summary: Get a user's contacts
+      tags:
+      - User
+    post:
+      consumes:
+      - application/json
+      description: Saves a name for an international phone number. An existing contact
+        is preserved. Success reports what the instance reads from WhatsApp app state.
+      parameters:
+      - description: Instance token
+        in: header
+        name: apikey
+        required: true
+        type: string
+      - description: Phone digits with country and area code, and contact name
+        in: body
+        name: contact
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_evolution-foundation_evolution-go_pkg_user_service.AddContactRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: data.status is saved or already_saved
+          schema:
+            $ref: '#/definitions/gin.H'
+        "400":
+          description: Invalid contact
+          schema:
+            $ref: '#/definitions/gin.H'
+        "401":
+          description: Invalid instance token
+          schema:
+            $ref: '#/definitions/gin.H'
+        "502":
+          description: Contact save unconfirmed
+          schema:
+            $ref: '#/definitions/gin.H'
+        "503":
+          description: Contact book unavailable
+          schema:
+            $ref: '#/definitions/gin.H'
+      summary: Add a contact to the WhatsApp address book
       tags:
       - User
   /user/disappearing:

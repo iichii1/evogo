@@ -174,6 +174,14 @@ Estes formatos foram montados a partir do protobuf da whatsmeow, sem helper dela
 
 Ao atualizar `alwaysOnline` numa sessão conectada, a EvoGo aplica a presença correspondente imediatamente (`available` ao ativar, `unavailable` ao desativar), em vez de esperar até um minuto pelo próximo ciclo. A rotina de presença continua observando a configuração depois de desligada, para uma abertura seguinte do Atendimento poder reativá-la sem reconectar. Durante o ciclo de indisponibilidade, uma atualização concorrente da configuração é relida antes de voltar para `available`, evitando ficar online depois que a concessão terminou. O Whatsflow usa esse comportamento para a concessão temporária de uma conversa aberta.
 
+### Fase 15: adicionar à agenda do WhatsApp (2026-11-16)
+
+O novo `POST /user/contacts` usa o token da instância. O corpo recebe `number` (8 a 15 dígitos com DDI e DDD) e `name` (até 120 caracteres). A sessão precisa estar conectada. A EvoGo consulta a coleção de contatos e usa o vínculo PN/LID da sessão se estiver disponível. Se já encontra um cadastro salvo na consulta, preserva o nome e retorna `data.status: "already_saved"`. Cache de nome de perfil, sozinho, não conta como cadastro.
+
+A gravação usa `contact` (versão 2, coleção `critical_unblock_low`) e pede armazenamento na agenda do WhatsApp. A EvoGo só devolve `data.status: "saved"` se reler o nome pelo app state. A resposta `502 contact_save_unconfirmed` indica resultado incerto. `503 contact_book_unavailable` indica falha antes de iniciar a gravação. O ensaio no WhatsApp do aparelho segue pendente. [Contrato do patch no Baileys](https://github.com/WhiskeySockets/Baileys/blob/master/src/Utils/chat-utils.ts) · [Roteiro](ROTEIRO-TESTE-REAL.md#10-fase-15-agenda-do-whatsapp).
+
+Validação em Linux com Go 1.26 e ffmpeg. Build, vet e suíte com detector de corridas passaram. Os testes exercitam a autenticação pelas duas instâncias simuladas, os limites da requisição, o patch, a preservação do contato existente e a resposta para gravação sem confirmação.
+
 ### Mudanças de comportamento a conhecer
 
 - Depois de um timeout de QR, a instância fica parada até um novo `/instance/connect`. Antes gerava QR de novo para sempre.
