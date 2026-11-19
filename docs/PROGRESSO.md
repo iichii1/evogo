@@ -182,6 +182,12 @@ A gravação usa `contact` (versão 2, coleção `critical_unblock_low`) e pede 
 
 Validação em Linux com Go 1.26 e ffmpeg. Build, vet e suíte com detector de corridas passaram. Os testes exercitam a autenticação pelas duas instâncias simuladas, os limites da requisição, o patch, a preservação do contato existente e a resposta para gravação sem confirmação.
 
+### Fase 16: corrigir o nó de botões de resposta (2026-11-19)
+
+`/send/button` envia respostas como `ButtonsMessage` dentro de `DocumentWithCaptionMessage`. A versão fixada de whatsmeow não percorre esse wrapper para escolher o nó XMPP, então não injeta `<biz><buttons/>`. A EvoGo enviava `<biz><interactive><native_flow name="quick_reply"/></interactive></biz>`, que não corresponde ao protobuf legado. Agora a EvoGo injeta `<biz><buttons/>` para respostas; CTAs e Pix continuam usando o nó `native_flow` explícito, e chats individuais continuam recebendo o nó `bot`.
+
+Validação em Linux, Docker `golang:1.26` com ffmpeg: o teste focado falhou antes da correção ao encontrar `quick_reply` no caminho legado; depois passou. `go build -buildvcs=false ./...`, `go vet ./...` e `go test -race -count=1 ./...` passaram. A entrega em aparelho não foi confirmada com WhatsApp real; o item de botões/listas segue em “O que falta” até ensaio com as contas de teste.
+
 ### Mudanças de comportamento a conhecer
 
 - Depois de um timeout de QR, a instância fica parada até um novo `/instance/connect`. Antes gerava QR de novo para sempre.

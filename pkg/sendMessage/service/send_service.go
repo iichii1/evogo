@@ -2093,66 +2093,9 @@ func (s *sendService) SendButton(data *ButtonStruct, instance *instance_model.In
 	}
 
 	// Build biz/bot nodes injected directly in the XMPP stanza — required for mobile rendering.
-	// Reply-only buttons get <biz><buttons/></biz>; CTA/Pix get <biz><interactive type="native_flow" v="1"><native_flow name="X"/></interactive></biz>.
-	// The <bot biz_bot="1"/> node is required for 1:1 chats (skipped on groups).
-	var bizInteractiveContent waBinary.Node
-	if hasReply && !hasOtherTypes && !hasPix {
-		bizInteractiveContent = waBinary.Node{
-			Tag: "interactive",
-			Attrs: waBinary.Attrs{
-				"type": "native_flow",
-				"v":    "1",
-			},
-			Content: []waBinary.Node{{
-				Tag: "native_flow",
-				Attrs: waBinary.Attrs{
-					"name": "quick_reply",
-				},
-			}},
-		}
-	} else if hasPix {
-		bizInteractiveContent = waBinary.Node{
-			Tag: "interactive",
-			Attrs: waBinary.Attrs{
-				"type": "native_flow",
-				"v":    "1",
-			},
-			Content: []waBinary.Node{{
-				Tag: "native_flow",
-				Attrs: waBinary.Attrs{
-					"name": "payment_info",
-				},
-			}},
-		}
-	} else {
-		// Mixed CTA buttons (url/copy/call) — name="mixed" is the WhatsApp convention.
-		bizInteractiveContent = waBinary.Node{
-			Tag: "interactive",
-			Attrs: waBinary.Attrs{
-				"type": "native_flow",
-				"v":    "1",
-			},
-			Content: []waBinary.Node{{
-				Tag: "native_flow",
-				Attrs: waBinary.Attrs{
-					"name": "mixed",
-				},
-			}},
-		}
-	}
-
-	bizNodes := []waBinary.Node{
-		{
-			Tag:     "biz",
-			Content: []waBinary.Node{bizInteractiveContent},
-		},
-	}
-	if !strings.Contains(data.Number, "@g.us") {
-		bizNodes = append(bizNodes, waBinary.Node{
-			Tag:   "bot",
-			Attrs: waBinary.Attrs{"biz_bot": "1"},
-		})
-	}
+	// Reply-only ButtonsMessage is wrapped in DocumentWithCaptionMessage, so its biz/buttons node must be explicit.
+	// CTA/Pix use the native_flow node; the bot node is required for 1:1 chats (skipped on groups).
+	bizNodes := buttonAdditionalNodes(data.Number, hasReply, hasOtherTypes, hasPix)
 
 	// Route through centralized SendMessage for ContextInfo, webhooks, quotes, mentions.
 	message, err := s.SendMessage(instance, msg, msgType, &SendDataStruct{
@@ -2170,6 +2113,43 @@ func (s *sendService) SendButton(data *ButtonStruct, instance *instance_model.In
 	}
 
 	return message, nil
+}
+
+func buttonNativeFlowName(hasPix bool) string {
+	if hasPix {
+		return "payment_info"
+	}
+	// Mixed CTA buttons (url/copy/call) — name="mixed" is the WhatsApp convention.
+	return "mixed"
+}
+
+func buttonAdditionalNodes(number string, hasReply, hasOtherTypes, hasPix bool) []waBinary.Node {
+	var bizContent waBinary.Node
+	if hasReply && !hasOtherTypes && !hasPix {
+		// The payload is a ButtonsMessage inside DocumentWithCaptionMessage, so whatsmeow
+		// doesn't see it when choosing the biz child. Match the protobuf explicitly.
+		bizContent = waBinary.Node{Tag: "buttons"}
+	} else {
+		bizContent = waBinary.Node{
+			Tag: "interactive",
+			Attrs: waBinary.Attrs{
+				"type": "native_flow",
+				"v":    "1",
+			},
+			Content: []waBinary.Node{{
+				Tag:   "native_flow",
+				Attrs: waBinary.Attrs{"name": buttonNativeFlowName(hasPix)},
+			}},
+		}
+	}
+	nodes := []waBinary.Node{{Tag: "biz", Content: []waBinary.Node{bizContent}}}
+	if !strings.Contains(number, "@g.us") {
+		nodes = append(nodes, waBinary.Node{
+			Tag:   "bot",
+			Attrs: waBinary.Attrs{"biz_bot": "1"},
+		})
+	}
+	return nodes
 }
 
 func stringPointer(s string) *string {
