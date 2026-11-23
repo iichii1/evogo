@@ -5,6 +5,7 @@ import (
 	"context"
 	crypto_rand "crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2009,24 +2010,54 @@ func buildButtonMessage(data *ButtonStruct, upload buttonMediaUpload) (*waE2E.Me
 	if data.Footer != "" {
 		interactive.Footer = &waE2E.InteractiveMessage_Footer{Text: &data.Footer}
 	}
+	msg := &waE2E.Message{InteractiveMessage: interactive}
 	if hasReply {
 		interactive.Header = buildReplyButtonHeader(data, upload)
+		return msg, quickReplyAdditionalNodes(), nil
 	}
-	msg := &waE2E.Message{InteractiveMessage: interactive}
 	return msg, buttonAdditionalNodes(data.Number, "mixed", "9"), nil
+}
+
+func buttonNativeFlowNode(name, version string) waBinary.Node {
+	return waBinary.Node{
+		Tag:   "interactive",
+		Attrs: waBinary.Attrs{"type": "native_flow", "v": "1"},
+		Content: []waBinary.Node{{
+			Tag:   "native_flow",
+			Attrs: waBinary.Attrs{"name": name, "v": version},
+		}},
+	}
+}
+
+func quickReplyAdditionalNodes() []waBinary.Node {
+	// A linked device uses the complete biz node for quick replies (whatsmeow #1235).
+	var decisionID [20]byte
+	_, _ = crypto_rand.Read(decisionID[:])
+	return []waBinary.Node{{
+		Tag: "biz",
+		Attrs: waBinary.Attrs{
+			"actual_actors":   "2",
+			"host_storage":    "2",
+			"privacy_mode_ts": strconv.FormatInt(time.Now().Unix(), 10),
+		},
+		Content: []waBinary.Node{
+			buttonNativeFlowNode("mixed", "9"),
+			{
+				Tag: "quality_control",
+				Attrs: waBinary.Attrs{
+					"decision_id": hex.EncodeToString(decisionID[:]),
+					"source_type": "third_party",
+				},
+				Content: []waBinary.Node{{Tag: "decision_source", Attrs: waBinary.Attrs{"value": "df"}}},
+			},
+		},
+	}}
 }
 
 func buttonAdditionalNodes(number, flowName, flowVersion string) []waBinary.Node {
 	nodes := []waBinary.Node{{
-		Tag: "biz",
-		Content: []waBinary.Node{{
-			Tag:   "interactive",
-			Attrs: waBinary.Attrs{"type": "native_flow", "v": "1"},
-			Content: []waBinary.Node{{
-				Tag:   "native_flow",
-				Attrs: waBinary.Attrs{"name": flowName, "v": flowVersion},
-			}},
-		}},
+		Tag:     "biz",
+		Content: []waBinary.Node{buttonNativeFlowNode(flowName, flowVersion)},
 	}}
 	if !strings.Contains(number, "@g.us") {
 		nodes = append(nodes, waBinary.Node{

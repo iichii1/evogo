@@ -2,10 +2,13 @@ package send_service
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	waBinary "go.mau.fi/whatsmeow/binary"
@@ -77,8 +80,52 @@ func TestBuildButtonMessageUsesTopLevelNativeFlow(t *testing.T) {
 					}
 				}
 			}
-			checkButtonNodes(t, nodes, "mixed", "9", test.number == "5511999999999@s.whatsapp.net")
+			if test.buttons[0].Type == "reply" {
+				checkQuickReplyBizNode(t, nodes)
+			} else {
+				checkButtonNodes(t, nodes, "mixed", "9", true)
+			}
 		})
+	}
+}
+
+func TestBuildReplyButtonDirectChatUsesCompleteBizMetadata(t *testing.T) {
+	_, nodes, err := buildButtonMessage(&ButtonStruct{
+		Number:  "5511999999999@s.whatsapp.net",
+		Buttons: []Button{{Type: "reply", DisplayText: "Yes", Id: "yes"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkQuickReplyBizNode(t, nodes)
+}
+
+func checkQuickReplyBizNode(t *testing.T, nodes []waBinary.Node) {
+	t.Helper()
+	if len(nodes) != 1 || nodes[0].Tag != "biz" {
+		t.Fatalf("quick reply must carry exactly one biz node, got %#v", nodes)
+	}
+	biz := nodes[0]
+	if biz.Attrs["actual_actors"] != "2" || biz.Attrs["host_storage"] != "2" {
+		t.Fatalf("unexpected quick-reply biz attributes: %#v", biz.Attrs)
+	}
+	ts, _ := biz.Attrs["privacy_mode_ts"].(string)
+	seconds, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil || time.Since(time.Unix(seconds, 0)).Abs() > time.Minute {
+		t.Fatalf("unexpected privacy_mode_ts: %q", ts)
+	}
+	children := biz.GetChildren()
+	if len(children) != 2 {
+		t.Fatalf("expected interactive and quality_control nodes, got %#v", children)
+	}
+	checkButtonNodes(t, []waBinary.Node{{Tag: "biz", Content: children[:1]}}, "mixed", "9", false)
+	quality := children[1]
+	decisionID, _ := quality.Attrs["decision_id"].(string)
+	id, err := hex.DecodeString(decisionID)
+	decision := quality.GetChildren()
+	if quality.Tag != "quality_control" || quality.Attrs["source_type"] != "third_party" || err != nil || len(id) != 20 ||
+		len(decision) != 1 || decision[0].Tag != "decision_source" || decision[0].Attrs["value"] != "df" {
+		t.Fatalf("unexpected quick-reply quality_control: %#v", quality)
 	}
 }
 
