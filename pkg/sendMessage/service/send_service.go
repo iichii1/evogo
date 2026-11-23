@@ -1833,6 +1833,30 @@ func (s *sendService) SendButton(data *ButtonStruct, instance *instance_model.In
 		return nil, err
 	}
 
+	msg, bizNodes, err := buildButtonMessage(data, client.Upload)
+	if err != nil {
+		return nil, err
+	}
+	message, err := s.SendMessage(instance, msg, "InteractiveMessage", &SendDataStruct{
+		Number:          data.Number,
+		Delay:           data.Delay,
+		MentionAll:      data.MentionAll,
+		MentionedJID:    data.MentionedJID,
+		FormatJid:       data.FormatJid,
+		Quoted:          data.Quoted,
+		AdditionalNodes: &bizNodes,
+	})
+	if err != nil {
+		s.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Error sending button message: %v", instance.Id, err)
+		return nil, err
+	}
+
+	return message, nil
+}
+
+type buttonMediaUpload func(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
+
+func buildButtonMessage(data *ButtonStruct, upload buttonMediaUpload) (*waE2E.Message, []waBinary.Node, error) {
 	hasReply := false
 	hasPix := false
 	hasOtherTypes := false
@@ -1852,16 +1876,16 @@ func (s *sendService) SendButton(data *ButtonStruct, instance *instance_model.In
 
 	if hasReply {
 		if replyCount > 3 {
-			return nil, errors.New("máximo de 3 botões do tipo 'reply' permitidos")
+			return nil, nil, errors.New("máximo de 3 botões do tipo 'reply' permitidos")
 		}
 		if hasOtherTypes {
-			return nil, errors.New("botões do tipo 'reply' não podem ser misturados com outros tipos")
+			return nil, nil, errors.New("botões do tipo 'reply' não podem ser misturados com outros tipos")
 		}
 	}
 
 	if hasPix {
 		if len(data.Buttons) > 1 {
-			return nil, errors.New("botão do tipo 'pix' não pode ser combinado com outros botões")
+			return nil, nil, errors.New("botão do tipo 'pix' não pode ser combinado com outros botões")
 		}
 	}
 
@@ -1939,107 +1963,20 @@ func (s *sendService) SendButton(data *ButtonStruct, instance *instance_model.In
 		})
 	}
 
-	templateId := strconv.FormatInt(time.Now().UnixNano()/1000000, 10)
-	messageParamsJSON := `{"from":"api","templateId":` + templateId + `}`
-
-	// MessageSecret (32 random bytes) — required for iOS to render interactive messages.
-	btnMsgSecret := make([]byte, 32)
-	_, _ = crypto_rand.Read(btnMsgSecret)
-
-	var msg *waE2E.Message
-	var msgType string
-
-	if hasReply && !hasOtherTypes && !hasPix {
-		// Reply-only: native ButtonsMessage wrapped in DocumentWithCaptionMessage (Baileys PR #36).
-		var replyButtons []*waE2E.ButtonsMessage_Button
-		for _, v := range data.Buttons {
-			replyButtons = append(replyButtons, &waE2E.ButtonsMessage_Button{
-				ButtonID: proto.String(v.Id),
-				ButtonText: &waE2E.ButtonsMessage_Button_ButtonText{
-					DisplayText: proto.String(v.DisplayText),
-				},
-				Type: waE2E.ButtonsMessage_Button_RESPONSE.Enum(),
-			})
-		}
-
-		buttonsMsg := &waE2E.ButtonsMessage{
-			ContentText: proto.String(data.Description),
-			FooterText:  proto.String(data.Footer),
-			HeaderType:  waE2E.ButtonsMessage_EMPTY.Enum(),
-			Buttons:     replyButtons,
-		}
-
-		// Optional media header (image or video URL).
-		if data.ImageUrl != "" {
-			if resp, err := http.Get(data.ImageUrl); err == nil {
-				fileData, readErr := io.ReadAll(resp.Body)
-				resp.Body.Close()
-				if readErr == nil {
-					if uploaded, upErr := client.Upload(context.Background(), fileData, whatsmeow.MediaImage); upErr == nil {
-						buttonsMsg.HeaderType = waE2E.ButtonsMessage_IMAGE.Enum()
-						buttonsMsg.Header = &waE2E.ButtonsMessage_ImageMessage{
-							ImageMessage: &waE2E.ImageMessage{
-								URL:           proto.String(uploaded.URL),
-								DirectPath:    proto.String(uploaded.DirectPath),
-								MediaKey:      uploaded.MediaKey,
-								Mimetype:      proto.String("image/jpeg"),
-								FileEncSHA256: uploaded.FileEncSHA256,
-								FileSHA256:    uploaded.FileSHA256,
-								FileLength:    proto.Uint64(uint64(len(fileData))),
-							},
-						}
-					}
-				}
-			}
-		} else if data.VideoUrl != "" {
-			if resp, err := http.Get(data.VideoUrl); err == nil {
-				fileData, readErr := io.ReadAll(resp.Body)
-				resp.Body.Close()
-				if readErr == nil {
-					if uploaded, upErr := client.Upload(context.Background(), fileData, whatsmeow.MediaVideo); upErr == nil {
-						buttonsMsg.HeaderType = waE2E.ButtonsMessage_VIDEO.Enum()
-						buttonsMsg.Header = &waE2E.ButtonsMessage_VideoMessage{
-							VideoMessage: &waE2E.VideoMessage{
-								URL:           proto.String(uploaded.URL),
-								DirectPath:    proto.String(uploaded.DirectPath),
-								MediaKey:      uploaded.MediaKey,
-								Mimetype:      proto.String("video/mp4"),
-								FileEncSHA256: uploaded.FileEncSHA256,
-								FileSHA256:    uploaded.FileSHA256,
-								FileLength:    proto.Uint64(uint64(len(fileData))),
-							},
-						}
-					}
-				}
-			}
-		}
-
-		msg = &waE2E.Message{
-			DocumentWithCaptionMessage: &waE2E.FutureProofMessage{
-				Message: &waE2E.Message{
-					ButtonsMessage: buttonsMsg,
-				},
-			},
-			MessageContextInfo: &waE2E.MessageContextInfo{
-				MessageSecret: btnMsgSecret,
-			},
-		}
-		msgType = "ButtonsMessage"
-	} else if hasPix {
-		// Pix: NativeFlowMessage wrapped in DocumentWithCaptionMessage.
+	if hasPix {
+		// WhatsApp expects the payment flow inside the document wrapper.
 		paymentMsgParams := `{"native_flow_name":"order_details","version":1}`
-
-		var interactiveBody *waE2E.InteractiveMessage_Body
+		var body *waE2E.InteractiveMessage_Body
 		if data.Title != "" {
-			bodyText := data.Title
-			interactiveBody = &waE2E.InteractiveMessage_Body{Text: &bodyText}
+			body = &waE2E.InteractiveMessage_Body{Text: &data.Title}
 		}
-
-		msg = &waE2E.Message{
+		messageSecret := make([]byte, 32)
+		_, _ = crypto_rand.Read(messageSecret)
+		msg := &waE2E.Message{
 			DocumentWithCaptionMessage: &waE2E.FutureProofMessage{
 				Message: &waE2E.Message{
 					InteractiveMessage: &waE2E.InteractiveMessage{
-						Body: interactiveBody,
+						Body: body,
 						InteractiveMessage: &waE2E.InteractiveMessage_NativeFlowMessage_{
 							NativeFlowMessage: &waE2E.InteractiveMessage_NativeFlowMessage{
 								Buttons:           buttons,
@@ -2051,98 +1988,46 @@ func (s *sendService) SendButton(data *ButtonStruct, instance *instance_model.In
 				},
 			},
 			MessageContextInfo: &waE2E.MessageContextInfo{
-				MessageSecret: btnMsgSecret,
+				MessageSecret: messageSecret,
 			},
 		}
-		msgType = "InteractiveMessage"
-	} else {
-		// Mixed CTA buttons (url/copy/call): NativeFlowMessage wrapped in DocumentWithCaptionMessage.
-		body := func() string {
-			t := "*" + data.Title + "*"
-			if data.Description != "" {
-				t += "\n\n" + data.Description + "\n"
-			}
-			return t
-		}()
-
-		msg = &waE2E.Message{
-			DocumentWithCaptionMessage: &waE2E.FutureProofMessage{
-				Message: &waE2E.Message{
-					InteractiveMessage: &waE2E.InteractiveMessage{
-						Body: &waE2E.InteractiveMessage_Body{
-							Text: &body,
-						},
-						Footer: &waE2E.InteractiveMessage_Footer{
-							Text: &data.Footer,
-						},
-						InteractiveMessage: &waE2E.InteractiveMessage_NativeFlowMessage_{
-							NativeFlowMessage: &waE2E.InteractiveMessage_NativeFlowMessage{
-								Buttons:           buttons,
-								MessageParamsJSON: &messageParamsJSON,
-								MessageVersion:    proto.Int32(1),
-							},
-						},
-					},
-				},
-			},
-			MessageContextInfo: &waE2E.MessageContextInfo{
-				MessageSecret: btnMsgSecret,
-			},
-		}
-		msgType = "InteractiveMessage"
+		return msg, buttonAdditionalNodes(data.Number, "payment_info", "1"), nil
 	}
 
-	// Build biz/bot nodes injected directly in the XMPP stanza — required for mobile rendering.
-	// Reply-only ButtonsMessage is wrapped in DocumentWithCaptionMessage, so its biz/buttons node must be explicit.
-	// CTA/Pix use the native_flow node; the bot node is required for 1:1 chats (skipped on groups).
-	bizNodes := buttonAdditionalNodes(data.Number, hasReply, hasOtherTypes, hasPix)
-
-	// Route through centralized SendMessage for ContextInfo, webhooks, quotes, mentions.
-	message, err := s.SendMessage(instance, msg, msgType, &SendDataStruct{
-		Number:          data.Number,
-		Delay:           data.Delay,
-		MentionAll:      data.MentionAll,
-		MentionedJID:    data.MentionedJID,
-		FormatJid:       data.FormatJid,
-		Quoted:          data.Quoted,
-		AdditionalNodes: &bizNodes,
-	})
-	if err != nil {
-		s.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Error sending button message: %v", instance.Id, err)
-		return nil, err
+	// Reply and CTA buttons use a top-level native flow announced as mixed v9.
+	body := data.Description
+	if data.Title != "" {
+		body = "*" + data.Title + "*\n\n" + body
 	}
-
-	return message, nil
+	interactive := &waE2E.InteractiveMessage{
+		Body: &waE2E.InteractiveMessage_Body{Text: &body},
+		InteractiveMessage: &waE2E.InteractiveMessage_NativeFlowMessage_{
+			NativeFlowMessage: &waE2E.InteractiveMessage_NativeFlowMessage{Buttons: buttons},
+		},
+		ContextInfo: &waE2E.ContextInfo{},
+	}
+	if data.Footer != "" {
+		interactive.Footer = &waE2E.InteractiveMessage_Footer{Text: &data.Footer}
+	}
+	if hasReply {
+		interactive.Header = buildReplyButtonHeader(data, upload)
+	}
+	msg := &waE2E.Message{InteractiveMessage: interactive}
+	return msg, buttonAdditionalNodes(data.Number, "mixed", "9"), nil
 }
 
-func buttonNativeFlowName(hasPix bool) string {
-	if hasPix {
-		return "payment_info"
-	}
-	// Mixed CTA buttons (url/copy/call) — name="mixed" is the WhatsApp convention.
-	return "mixed"
-}
-
-func buttonAdditionalNodes(number string, hasReply, hasOtherTypes, hasPix bool) []waBinary.Node {
-	var bizContent waBinary.Node
-	if hasReply && !hasOtherTypes && !hasPix {
-		// The payload is a ButtonsMessage inside DocumentWithCaptionMessage, so whatsmeow
-		// doesn't see it when choosing the biz child. Match the protobuf explicitly.
-		bizContent = waBinary.Node{Tag: "buttons"}
-	} else {
-		bizContent = waBinary.Node{
-			Tag: "interactive",
-			Attrs: waBinary.Attrs{
-				"type": "native_flow",
-				"v":    "1",
-			},
+func buttonAdditionalNodes(number, flowName, flowVersion string) []waBinary.Node {
+	nodes := []waBinary.Node{{
+		Tag: "biz",
+		Content: []waBinary.Node{{
+			Tag:   "interactive",
+			Attrs: waBinary.Attrs{"type": "native_flow", "v": "1"},
 			Content: []waBinary.Node{{
 				Tag:   "native_flow",
-				Attrs: waBinary.Attrs{"name": buttonNativeFlowName(hasPix)},
+				Attrs: waBinary.Attrs{"name": flowName, "v": flowVersion},
 			}},
-		}
-	}
-	nodes := []waBinary.Node{{Tag: "biz", Content: []waBinary.Node{bizContent}}}
+		}},
+	}}
 	if !strings.Contains(number, "@g.us") {
 		nodes = append(nodes, waBinary.Node{
 			Tag:   "bot",
@@ -2150,6 +2035,49 @@ func buttonAdditionalNodes(number string, hasReply, hasOtherTypes, hasPix bool) 
 		})
 	}
 	return nodes
+}
+
+func buildReplyButtonHeader(data *ButtonStruct, upload buttonMediaUpload) *waE2E.InteractiveMessage_Header {
+	mediaURL, mediaType := data.ImageUrl, whatsmeow.MediaImage
+	if mediaURL == "" {
+		mediaURL, mediaType = data.VideoUrl, whatsmeow.MediaVideo
+	}
+	if mediaURL == "" {
+		return nil
+	}
+	resp, err := http.Get(mediaURL)
+	if err != nil {
+		return nil
+	}
+	fileData, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		return nil
+	}
+	uploaded, err := upload(context.Background(), fileData, mediaType)
+	if err != nil {
+		return nil
+	}
+
+	header := &waE2E.InteractiveMessage_Header{HasMediaAttachment: proto.Bool(true)}
+	if mediaType == whatsmeow.MediaImage {
+		imageMessage := newImageMessage(fileData, uploaded, "image/jpeg", "", false)
+		imageMessage.Caption = nil
+		header.Media = &waE2E.InteractiveMessage_Header_ImageMessage{ImageMessage: imageMessage}
+	} else {
+		header.Media = &waE2E.InteractiveMessage_Header_VideoMessage{
+			VideoMessage: &waE2E.VideoMessage{
+				URL:           proto.String(uploaded.URL),
+				DirectPath:    proto.String(uploaded.DirectPath),
+				MediaKey:      uploaded.MediaKey,
+				Mimetype:      proto.String("video/mp4"),
+				FileEncSHA256: uploaded.FileEncSHA256,
+				FileSHA256:    uploaded.FileSHA256,
+				FileLength:    proto.Uint64(uint64(len(fileData))),
+			},
+		}
+	}
+	return header
 }
 
 func stringPointer(s string) *string {

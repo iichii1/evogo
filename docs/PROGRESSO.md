@@ -47,7 +47,7 @@ Os testes de integração têm a tag `integration` (por exemplo `pkg/whatsmeow/s
 
 ## O que foi feito
 
-Todas as fases estão na `main`. As fases 8 a 10 (2026-11-05) foram validadas com `go build`, `go vet` e `go test -race` em Linux, na máquina local, e entraram na `main` por fast-forward, a partir das branches empilhadas `feat/fase8-operacao-e-seguranca`, `feat/fase9-pedidos-do-upstream` e `feat/fase10-fila-de-envio`. Os branches `fix/fase*`, `feat/fase5-features`, `chore/fase7-ci-e-docs` e `feat/fase8…10` continuam no GitHub e podem ser apagados.
+As fases 1 a 16 estão na `main` local. As fases 8 a 10 (2026-11-05) foram validadas com `go build`, `go vet` e `go test -race` em Linux, na máquina local, e entraram na `main` por fast-forward, a partir das branches empilhadas `feat/fase8-operacao-e-seguranca`, `feat/fase9-pedidos-do-upstream` e `feat/fase10-fila-de-envio`. Os branches `fix/fase*`, `feat/fase5-features`, `chore/fase7-ci-e-docs` e `feat/fase8…10` continuam no GitHub e podem ser apagados.
 
 ### Fases 1 a 5 (PRs #1 a #5 no fork, mergeados)
 
@@ -188,6 +188,12 @@ Validação em Linux com Go 1.26 e ffmpeg. Build, vet e suíte com detector de c
 
 Validação em Linux, Docker `golang:1.26` com ffmpeg: o teste focado falhou antes da correção ao encontrar `quick_reply` no caminho legado; depois passou. `go build -buildvcs=false ./...`, `go vet ./...` e `go test -race -count=1 ./...` passaram. A entrega em aparelho não foi confirmada com WhatsApp real; o item de botões/listas segue em “O que falta” até ensaio com as contas de teste.
 
+### Fase 17: enviar botões no formato interativo (2026-11-23)
+
+Dois testes de `/send/button` retornaram HTTP 200, sem confirmação de que o botão apareceu. O carrossel renderizou no teste do proprietário. A resposta rápida usava `ButtonsMessage` legado e as ações de abrir URL, copiar e ligar enviavam `InteractiveMessage` dentro de um wrapper de documento. Agora essas opções enviam `InteractiveMessage` no nível principal com `NativeFlowMessage` e anunciam o fluxo `mixed` v9. As respostas rápidas mantêm o ID e aceitam imagem ou vídeo no cabeçalho. O Pix mantém o wrapper de documento e anuncia `payment_info` v1. [Relato do mesmo sintoma no upstream](https://github.com/evolution-foundation/evolution-go/issues/59) · [Formato de referência verificado em aparelho](https://github.com/lucasgiovannibr/whatygo/commit/3f3b5f86901ae9b1abed82a7b1caed0f1f5946d1).
+
+Em Linux, com Docker `golang:1.26` e ffmpeg, a regressão identificou o `v=9` ausente antes da correção. Passaram os testes de payload, mídia, combinações inválidas e carrossel, além de `go build -buildvcs=false ./...`, `go vet ./...` e `go test -race -count=1 ./...`. O Whatsflow passou nos 27 testes de leitura de conteúdo, incluindo opções interativas, IDs de resposta e Pix. A exibição e o toque no aparelho com este código ainda precisam de ensaio entre as duas contas de teste.
+
 ### Mudanças de comportamento a conhecer
 
 - Depois de um timeout de QR, a instância fica parada até um novo `/instance/connect`. Antes gerava QR de novo para sempre.
@@ -248,7 +254,7 @@ Feito na fase 10. Falta decidir os valores para as contas reais (o código não 
 - **#172** (passkey): a issue só tem um print. O diretório `passkey-helper` pode estar ligado a ela.
 - **#50** (erro 463): só a parte do aviso foi tratada; o bloqueio da conta não tem correção do nosso lado.
 - **#214** (nono dígito brasileiro): `formatBRNumber` remove o 9 de propósito para DDD ≥ 31. Só dá para saber qual forma entrega com conta real.
-- **Botões e listas recusados pelo WhatsApp** (#170, #59, #71, #110, #204, #219): dá para trocar para a mensagem interativa, mas só no celular se vê se renderiza.
+- **Botões e listas no WhatsApp** (#170, #59, #71, #110, #204, #219): o formato dos botões foi ajustado na Fase 17 e a exibição com o fork ainda precisa de ensaio em aparelho. As listas seguem pendentes.
 - **QR que não gera** (#85, #148, #186), **#124** (salt do NCT em contas antigas), **#32** (número fixo), **#72** (arquivar com LTHash mismatch em Android).
 
 ### G. Resto do upstream
