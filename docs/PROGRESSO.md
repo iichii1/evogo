@@ -194,7 +194,7 @@ Dois testes de `/send/button` retornaram HTTP 200, sem confirmação de que o bo
 
 Em Linux, com Docker `golang:1.26` e ffmpeg, a regressão identificou o `v=9` ausente antes da correção. Passaram os testes de payload, mídia, combinações inválidas e carrossel, além de `go build -buildvcs=false ./...`, `go vet ./...` e `go test -race -count=1 ./...`. O Whatsflow passou nos 27 testes de leitura de conteúdo, incluindo opções interativas, IDs de resposta e Pix.
 
-No ensaio real com o primeiro ajuste da fase, o texto de controle chegou e a resposta rápida ficou ausente mesmo com HTTP 200. O ajuste seguinte envia a resposta rápida com o nó `biz` completo, incluindo `quality_control`, conforme o formato reproduzido na whatsmeow. A regressão falhou antes e passou depois. A versão com o nó completo ainda precisa ser testada no aparelho. [Registro do ensaio](ensaio-botoes-20261123.md) · [Discussão técnica na whatsmeow](https://github.com/tulir/whatsmeow/pull/1235).
+No ensaio real com o primeiro ajuste da fase, o texto de controle chegou e a resposta rápida ficou ausente mesmo com HTTP 200. O commit `c356ebc` envia a resposta rápida com o nó `biz` completo, incluindo `quality_control`, conforme o formato reproduzido na whatsmeow. A regressão falhou antes e passou depois. No ensaio com esse commit na EvoGo local, o destinatário recebeu o texto de controle e confirmou a exibição do botão no WhatsApp. [Registro do ensaio](ensaio-botoes-20261123.md) · [Discussão técnica na whatsmeow](https://github.com/tulir/whatsmeow/pull/1235).
 
 ### Mudanças de comportamento a conhecer
 
@@ -256,7 +256,7 @@ Feito na fase 10. Falta decidir os valores para as contas reais (o código não 
 - **#172** (passkey): a issue só tem um print. O diretório `passkey-helper` pode estar ligado a ela.
 - **#50** (erro 463): só a parte do aviso foi tratada; o bloqueio da conta não tem correção do nosso lado.
 - **#214** (nono dígito brasileiro): `formatBRNumber` remove o 9 de propósito para DDD ≥ 31. Só dá para saber qual forma entrega com conta real.
-- **Botões e listas no WhatsApp** (#170, #59, #71, #110, #204, #219): o formato dos botões foi ajustado na Fase 17 e a exibição com o fork ainda precisa de ensaio em aparelho. As listas seguem pendentes.
+- **Botões e listas no WhatsApp** (#170, #59, #71, #110, #204, #219): a resposta rápida da Fase 17 apareceu em aparelho no ensaio com `c356ebc`. As outras variantes de botões e as listas seguem pendentes de ensaio nesta fase.
 - **QR que não gera** (#85, #148, #186), **#124** (salt do NCT em contas antigas), **#32** (número fixo), **#72** (arquivar com LTHash mismatch em Android).
 
 ### G. Resto do upstream

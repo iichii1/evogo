@@ -9,4 +9,10 @@ O ensaio controlado usou as duas instâncias de teste já pareadas. Foram enviad
 | Texto de controle | HTTP 200 | Recebido no celular e no Whatsflow. |
 | Uma resposta rápida | HTTP 200. O retorno incluiu `InteractiveMessage` no nível principal, com `quick_reply` e o ID definido no envio. | Ausente no celular e no Whatsflow. |
 
-A atualização anterior já estava em uso e a falha de entrega continuava para resposta rápida. O ajuste seguinte inclui os atributos de `biz` e o nó `quality_control` para esse tipo. A regressão falhou antes do ajuste e passou depois. A entrega e o toque com essa revisão ainda precisam de confirmação no aparelho. [Formato verificado pelo autor da proposta da whatsmeow](https://github.com/tulir/whatsmeow/pull/1235).
+A atualização anterior já estava em uso e a falha de entrega continuava para resposta rápida. O commit `c356ebc` inclui os atributos de `biz` e o nó `quality_control` para esse tipo. A regressão falhou antes do ajuste e passou depois. [Formato verificado pelo autor da proposta da whatsmeow](https://github.com/tulir/whatsmeow/pull/1235).
+
+## Repetição com `c356ebc`
+
+A EvoGo local foi executada com PostgreSQL separado e licença ativa. A origem foi pareada como uma das duas contas de teste. O texto de controle e a resposta rápida retornaram HTTP 200. O Whatsflow registrou as duas mensagens como recebidas no destinatário, incluindo a opção da resposta rápida. O proprietário confirmou que o botão apareceu no WhatsApp do destinatário.
+
+O retorno do toque ainda não foi observado no log da EvoGo local nem no histórico da conta remetente.
