@@ -34,3 +34,9 @@ A exibição no aparelho e o retorno dos toques continuam pendentes para estas t
 Na EvoGo local com licença ativa, foi enviada uma mensagem com `openInWhatsApp: true` e um botão **Abrir página de teste**, para `https://example.com/`. A API retornou HTTP 200 com um único `cta_url` e os parâmetros de WebView. O identificador da mensagem coincidiu com o recibo recebido pela EvoGo e com o registro de entrada do destinatário no Whatsflow. O proprietário confirmou que o botão abriu a página dentro do WhatsApp no celular. No computador, o mesmo botão abriu a página em outra aba.
 
 No mesmo ensaio, uma URL HTTP e a combinação de WebView com outro botão retornaram HTTP 400 antes de enviar qualquer mensagem. O Swagger servido pela EvoGo local contém o novo campo e o exemplo de uso.
+
+## Botão Pix
+
+Na mesma EvoGo local, um botão Pix foi enviado sozinho com uma chave aleatória fictícia. A API retornou HTTP 200 com `payment_info` dentro de `DocumentWithCaptionMessage`, em BRL e com o tipo de chave `EVP`. O envio ficou sem recibo correspondente e sem registro de entrada no Whatsflow do destinatário durante o ensaio. Um texto de controle enviado entre as mesmas contas retornou HTTP 200, recebeu recibo e constou como recebido.
+
+Os testes focados da EvoGo para montagem do Pix e combinações inválidas passaram. O Whatsflow passou nos testes focados de composição e leitura do cartão Pix.
