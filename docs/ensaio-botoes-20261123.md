@@ -43,4 +43,4 @@ Os testes focados da EvoGo para montagem do Pix e combinações inválidas passa
 
 ### Repetição após a correção
 
-O Pix passou a usar o `InteractiveMessage` principal com `payment_info` e o nó `biz` próprio do fluxo. A nova mensagem retornou HTTP 200, teve recibo correspondente e foi registrada no destinatário como Pix com o tipo e a chave de teste esperados. A confirmação visual do botão de copiar no celular está pendente. O ensaio usou uma chave fictícia e se limitou ao compartilhamento da chave. [Referência do formato](https://github.com/marcosenz0/chatwoot-whatsmeow/pull/13/files).
+O Pix passou a usar o `InteractiveMessage` principal com `payment_info` e o nó `biz` próprio do fluxo. A nova mensagem retornou HTTP 200, teve recibo correspondente e foi registrada no destinatário como Pix com o tipo e a chave de teste esperados. O proprietário enviou uma captura do WhatsApp no celular mostrando o cartão do ensaio com a ação **Copiar chave Pix** e informou que o envio direto pela EvoGo funcionou. O ensaio usou uma chave fictícia e se limitou ao compartilhamento da chave. [Referência do formato](https://github.com/marcosenz0/chatwoot-whatsmeow/pull/13/files).
