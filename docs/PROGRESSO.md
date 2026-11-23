@@ -256,7 +256,7 @@ Feito na fase 10. Falta decidir os valores para as contas reais (o código não 
 - **#172** (passkey): a issue só tem um print. O diretório `passkey-helper` pode estar ligado a ela.
 - **#50** (erro 463): só a parte do aviso foi tratada; o bloqueio da conta não tem correção do nosso lado.
 - **#214** (nono dígito brasileiro): `formatBRNumber` remove o 9 de propósito para DDD ≥ 31. Só dá para saber qual forma entrega com conta real.
-- **Botões e listas no WhatsApp** (#170, #59, #71, #110, #204, #219): a resposta rápida da Fase 17 apareceu em aparelho no ensaio com `c356ebc`. As outras variantes de botões e as listas seguem pendentes de ensaio nesta fase.
+- **Botões e listas no WhatsApp** (#170, #59, #71, #110, #204, #219): a resposta rápida com uma opção apareceu no aparelho no ensaio com `c356ebc`. Os envios com duas e três opções tiveram recibo e foram recebidos com os rótulos corretos. O CTA de URL retornou HTTP 200, sem recibo nem registro no destinatário durante o ensaio. [Registro do ensaio](ensaio-botoes-20261123.md)
 - **QR que não gera** (#85, #148, #186), **#124** (salt do NCT em contas antigas), **#32** (número fixo), **#72** (arquivar com LTHash mismatch em Android).
 
 ### G. Resto do upstream

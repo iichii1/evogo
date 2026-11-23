@@ -16,3 +16,15 @@ A atualização anterior já estava em uso e a falha de entrega continuava para 
 A EvoGo local foi executada com PostgreSQL separado e licença ativa. A origem foi pareada como uma das duas contas de teste. O texto de controle e a resposta rápida retornaram HTTP 200. O Whatsflow registrou as duas mensagens como recebidas no destinatário, incluindo a opção da resposta rápida. O proprietário confirmou que o botão apareceu no WhatsApp do destinatário.
 
 O retorno do toque ainda não foi observado no log da EvoGo local nem no histórico da conta remetente.
+
+## Respostas múltiplas e botão de URL
+
+Na mesma EvoGo local, três envios de `/send/button` retornaram HTTP 200 e o conteúdo de cada resposta da API trouxe os rótulos e os parâmetros esperados.
+
+| Variante | Registro no destinatário | Recibo na EvoGo |
+| --- | --- | --- |
+| Duas respostas rápidas | Mensagem recebida com os dois rótulos na ordem enviada. | Recebido. |
+| Três respostas rápidas | Mensagem recebida com os três rótulos na ordem enviada. | Recebido. |
+| Botão de URL | Sem registro da mensagem no destinatário durante o ensaio. | Ausente durante o ensaio. |
+
+A exibição no aparelho e o retorno dos toques continuam pendentes para estas três variantes. O botão de URL foi ensaiado individualmente.
