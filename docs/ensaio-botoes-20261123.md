@@ -37,6 +37,10 @@ No mesmo ensaio, uma URL HTTP e a combinação de WebView com outro botão retor
 
 ## Botão Pix
 
-Na mesma EvoGo local, um botão Pix foi enviado sozinho com uma chave aleatória fictícia. A API retornou HTTP 200 com `payment_info` dentro de `DocumentWithCaptionMessage`, em BRL e com o tipo de chave `EVP`. O envio ficou sem recibo correspondente e sem registro de entrada no Whatsflow do destinatário durante o ensaio. Um texto de controle enviado entre as mesmas contas retornou HTTP 200, recebeu recibo e constou como recebido.
+Na mesma EvoGo local, um botão Pix foi enviado sozinho com uma chave aleatória fictícia. A API retornou HTTP 200 com `payment_info` dentro de `DocumentWithCaptionMessage`, em BRL e com o tipo de chave `EVP`. O envio ficou sem recibo correspondente e sem registro de entrada no Whatsflow do destinatário durante o ensaio. Um texto de controle enviado entre as mesmas contas retornou HTTP 200, recebeu recibo e constou como recebido. O proprietário confirmou que apenas o texto de controle apareceu no WhatsApp do destinatário.
 
 Os testes focados da EvoGo para montagem do Pix e combinações inválidas passaram. O Whatsflow passou nos testes focados de composição e leitura do cartão Pix.
+
+### Repetição após a correção
+
+O Pix passou a usar o `InteractiveMessage` principal com `payment_info` e o nó `biz` próprio do fluxo. A nova mensagem retornou HTTP 200, teve recibo correspondente e foi registrada no destinatário como Pix com o tipo e a chave de teste esperados. A confirmação visual do botão de copiar no celular está pendente. O ensaio usou uma chave fictícia e se limitou ao compartilhamento da chave. [Referência do formato](https://github.com/marcosenz0/chatwoot-whatsmeow/pull/13/files).

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,7 +187,7 @@ func checkLinkedDeviceNativeFlowNodes(t *testing.T, nodes []waBinary.Node) {
 	}
 }
 
-func TestBuildButtonMessagePreservesPixPayment(t *testing.T) {
+func TestBuildButtonMessageUsesNativePixPayment(t *testing.T) {
 	msg, nodes, err := buildButtonMessage(&ButtonStruct{
 		Number: "5511999999999@s.whatsapp.net", Title: "Payment",
 		Buttons: []Button{{Type: "pix", Currency: "BRL", Name: "Test", KeyType: "random", Key: "sample-key"}},
@@ -194,34 +195,44 @@ func TestBuildButtonMessagePreservesPixPayment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	interactive := msg.GetDocumentWithCaptionMessage().GetMessage().GetInteractiveMessage()
-	if interactive == nil || msg.GetInteractiveMessage() != nil || len(msg.GetMessageContextInfo().GetMessageSecret()) != 32 {
-		t.Fatal("Pix must keep the document wrapper and message secret")
+	interactive := msg.GetInteractiveMessage()
+	if interactive == nil || msg.GetDocumentWithCaptionMessage() != nil {
+		t.Fatal("Pix must use a top-level interactive message")
+	}
+	meta := msg.GetMessageContextInfo()
+	if meta.GetDeviceListMetadata() == nil || meta.GetDeviceListMetadataVersion() != 2 {
+		t.Fatal("Pix must carry device list metadata version 2")
 	}
 	flow := interactive.GetNativeFlowMessage()
-	if flow.GetMessageVersion() != 1 || flow.GetMessageParamsJSON() != `{"native_flow_name":"order_details","version":1}` ||
+	if flow.GetMessageVersion() != 1 || flow.GetMessageParamsJSON() != `{}` ||
 		interactive.GetBody().GetText() != "Payment" || len(flow.GetButtons()) != 1 {
 		t.Fatalf("unexpected Pix message: %v", interactive)
 	}
 	button := flow.GetButtons()[0]
 	var params struct {
-		Currency string `json:"currency"`
 		Settings []struct {
 			Type string `json:"type"`
 			Code struct {
-				Key     string `json:"key"`
-				KeyType string `json:"key_type"`
+				Merchant string `json:"merchant_name"`
+				Key      string `json:"key"`
+				KeyType  string `json:"key_type"`
 			} `json:"pix_static_code"`
 		} `json:"payment_settings"`
 	}
-	if err := json.Unmarshal([]byte(button.GetButtonParamsJSON()), &params); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(button.GetButtonParamsJSON()))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&params); err != nil {
 		t.Fatal(err)
 	}
-	if button.GetName() != "payment_info" || params.Currency != "BRL" || len(params.Settings) != 1 ||
-		params.Settings[0].Type != "pix_static_code" || params.Settings[0].Code.Key != "sample-key" || params.Settings[0].Code.KeyType != "EVP" {
+	if button.GetName() != "payment_info" || len(params.Settings) != 1 ||
+		params.Settings[0].Type != "pix_static_code" || params.Settings[0].Code.Key != "sample-key" ||
+		params.Settings[0].Code.KeyType != "EVP" || params.Settings[0].Code.Merchant != "Test" {
 		t.Fatalf("unexpected Pix button: %v", button)
 	}
-	checkButtonNodes(t, nodes, "payment_info", "1", true)
+	if len(nodes) != 1 || nodes[0].Tag != "biz" || len(nodes[0].Attrs) != 1 ||
+		nodes[0].Attrs["native_flow_name"] != "payment_info" || len(nodes[0].GetChildren()) != 0 {
+		t.Fatalf("unexpected Pix biz node: %#v", nodes)
+	}
 }
 
 func TestBuildButtonMessagePreservesReplyMedia(t *testing.T) {

@@ -1862,6 +1862,8 @@ func (s *sendService) SendButton(data *ButtonStruct, instance *instance_model.In
 
 type buttonMediaUpload func(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
 
+const pixNativeFlowName = "payment_info"
+
 func buildButtonMessage(data *ButtonStruct, upload buttonMediaUpload) (*waE2E.Message, []waBinary.Node, error) {
 	hasReply := false
 	hasPix := false
@@ -1946,39 +1948,17 @@ func buildButtonMessage(data *ButtonStruct, upload buttonMediaUpload) (*waE2E.Me
 			jsonBytes, _ := json.Marshal(map[string]string{"display_text": v.DisplayText, "phone_number": v.PhoneNumber})
 			paramsJSON = proto.String(string(jsonBytes))
 		case "pix":
-			randomId := utils.GenerateRandomString(11)
-			name = proto.String("payment_info")
-			paymentPayload := map[string]interface{}{
-				"currency":     v.Currency,
-				"total_amount": map[string]interface{}{"value": 0, "offset": 100},
-				"reference_id": randomId,
-				"type":         "physical-goods",
-				"order": map[string]interface{}{
-					"status":     "pending",
-					"subtotal":   map[string]interface{}{"value": 0, "offset": 100},
-					"order_type": "ORDER",
-					"items": []map[string]interface{}{
-						{
-							"name":        "",
-							"amount":      map[string]interface{}{"value": 0, "offset": 100},
-							"quantity":    0,
-							"sale_amount": map[string]interface{}{"value": 0, "offset": 100},
-						},
+			name = proto.String(pixNativeFlowName)
+			jsonBytes, _ := json.Marshal(map[string]any{
+				"payment_settings": []map[string]any{{
+					"type": "pix_static_code",
+					"pix_static_code": map[string]string{
+						"merchant_name": v.Name,
+						"key":           v.Key,
+						"key_type":      mapKeyType(v.KeyType),
 					},
-				},
-				"payment_settings": []map[string]interface{}{
-					{
-						"type": "pix_static_code",
-						"pix_static_code": map[string]string{
-							"merchant_name": v.Name,
-							"key":           v.Key,
-							"key_type":      mapKeyType(v.KeyType),
-						},
-					},
-				},
-				"share_payment_status": false,
-			}
-			jsonBytes, _ := json.Marshal(paymentPayload)
+				}},
+			})
 			paramsJSON = proto.String(string(jsonBytes))
 		}
 
@@ -1989,34 +1969,24 @@ func buildButtonMessage(data *ButtonStruct, upload buttonMediaUpload) (*waE2E.Me
 	}
 
 	if hasPix {
-		// WhatsApp expects the payment flow inside the document wrapper.
-		paymentMsgParams := `{"native_flow_name":"order_details","version":1}`
-		var body *waE2E.InteractiveMessage_Body
-		if data.Title != "" {
-			body = &waE2E.InteractiveMessage_Body{Text: &data.Title}
-		}
-		messageSecret := make([]byte, 32)
-		_, _ = crypto_rand.Read(messageSecret)
+		// Static Pix keys use the payment_info capability on the biz node.
 		msg := &waE2E.Message{
-			DocumentWithCaptionMessage: &waE2E.FutureProofMessage{
-				Message: &waE2E.Message{
-					InteractiveMessage: &waE2E.InteractiveMessage{
-						Body: body,
-						InteractiveMessage: &waE2E.InteractiveMessage_NativeFlowMessage_{
-							NativeFlowMessage: &waE2E.InteractiveMessage_NativeFlowMessage{
-								Buttons:           buttons,
-								MessageParamsJSON: &paymentMsgParams,
-								MessageVersion:    proto.Int32(1),
-							},
-						},
+			InteractiveMessage: &waE2E.InteractiveMessage{
+				Body: &waE2E.InteractiveMessage_Body{Text: &data.Title},
+				InteractiveMessage: &waE2E.InteractiveMessage_NativeFlowMessage_{
+					NativeFlowMessage: &waE2E.InteractiveMessage_NativeFlowMessage{
+						Buttons:           buttons,
+						MessageParamsJSON: proto.String("{}"),
+						MessageVersion:    proto.Int32(1),
 					},
 				},
 			},
 			MessageContextInfo: &waE2E.MessageContextInfo{
-				MessageSecret: messageSecret,
+				DeviceListMetadata:        &waE2E.DeviceListMetadata{},
+				DeviceListMetadataVersion: proto.Int32(2),
 			},
 		}
-		return msg, buttonAdditionalNodes(data.Number, "payment_info", "1"), nil
+		return msg, []waBinary.Node{{Tag: "biz", Attrs: waBinary.Attrs{"native_flow_name": pixNativeFlowName}}}, nil
 	}
 
 	// Reply and CTA buttons use a top-level native flow announced as mixed v9.
