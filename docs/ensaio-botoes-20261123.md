@@ -31,6 +31,6 @@ A exibição no aparelho e o retorno dos toques continuam pendentes para estas t
 
 ## Botão WebView
 
-Na EvoGo local com licença ativa, foi enviada uma mensagem com `openInWhatsApp: true` e um botão **Abrir página de teste**, para `https://example.com/`. A API retornou HTTP 200 com um único `cta_url` e os parâmetros de WebView. O identificador da mensagem coincidiu com o recibo recebido pela EvoGo e com o registro de entrada do destinatário no Whatsflow. A verificação no aparelho deve confirmar se tocar no botão abre o navegador interno.
+Na EvoGo local com licença ativa, foi enviada uma mensagem com `openInWhatsApp: true` e um botão **Abrir página de teste**, para `https://example.com/`. A API retornou HTTP 200 com um único `cta_url` e os parâmetros de WebView. O identificador da mensagem coincidiu com o recibo recebido pela EvoGo e com o registro de entrada do destinatário no Whatsflow. O proprietário confirmou que o botão abriu a página dentro do WhatsApp no celular. No computador, o mesmo botão abriu a página em outra aba.
 
 No mesmo ensaio, uma URL HTTP e a combinação de WebView com outro botão retornaram HTTP 400 antes de enviar qualquer mensagem. O Swagger servido pela EvoGo local contém o novo campo e o exemplo de uso.

@@ -170,7 +170,7 @@ No **Manager → API Tester**, selecione `POST /send/button`, use o token da ins
 }
 ```
 
-Troque `number` pelo número do destinatário. Informe uma URL HTTPS sem credenciais e use a porta HTTPS padrão (443), se precisar indicá-la. O WhatsApp pode pedir confirmação antes de abrir a página. O cliente do destinatário decide como apresentar a página, conforme o suporte à WebView. Ao omitir `openInWhatsApp` ou enviar `false`, a EvoGo mantém o formato de CTA URL comum.
+Troque `number` pelo número do destinatário. Informe uma URL HTTPS sem credenciais e use a porta HTTPS padrão (443), se precisar indicá-la. O WhatsApp pode pedir confirmação antes de abrir a página. No ensaio, a página abriu dentro do WhatsApp no celular e em outra aba no computador. Ao omitir `openInWhatsApp` ou enviar `false`, a EvoGo mantém o formato de CTA URL comum.
 
 ---
 
