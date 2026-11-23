@@ -543,6 +543,9 @@ func (s *sendHandler) SendContact(ctx *gin.Context) {
 // @Description   - Up to 3 `reply` buttons per message.
 // @Description   - `reply` buttons cannot be mixed with any other type.
 // @Description   - `pix` button must be sent ALONE (no other button in the same message).
+// @Description   - WebView requires a single `url` button with a label and an HTTPS address without credentials or a custom port.
+// @Description
+// @Description WebView example for the `buttons` array: `[{"type":"url","displayText":"Abrir página","url":"https://example.com/","openInWhatsApp":true}]`.
 // @Description
 // @Description WhatsApp client rendering quirks (NOT enforced by the server, but verified in the field):
 // @Description   - WhatsApp Web: only `reply`-only messages (up to 3) OR CTAs grouped together (`copy` + `url` + `call`) render correctly.
@@ -567,8 +570,8 @@ func (s *sendHandler) SendButton(ctx *gin.Context) {
 		return
 	}
 
-	var data *send_service.ButtonStruct
-	err := ctx.ShouldBindBodyWithJSON(&data)
+	data := new(send_service.ButtonStruct)
+	err := ctx.ShouldBindBodyWithJSON(data)
 	if err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return

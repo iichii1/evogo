@@ -196,6 +196,8 @@ Em Linux, com Docker `golang:1.26` e ffmpeg, a regressão identificou o `v=9` au
 
 No ensaio real com o primeiro ajuste da fase, o texto de controle chegou e a resposta rápida ficou ausente mesmo com HTTP 200. O commit `c356ebc` envia a resposta rápida com o nó `biz` completo, incluindo `quality_control`, conforme o formato reproduzido na whatsmeow. A regressão falhou antes e passou depois. No ensaio com esse commit na EvoGo local, o destinatário recebeu o texto de controle e confirmou a exibição do botão no WhatsApp. [Registro do ensaio](ensaio-botoes-20261123.md) · [Discussão técnica na whatsmeow](https://github.com/tulir/whatsmeow/pull/1235).
 
+O campo opcional `openInWhatsApp` de `POST /send/button` pede ao WhatsApp para abrir uma URL na WebView. É aceito para um único botão `url`, com rótulo e endereço HTTPS sem credenciais na URL. O envio anuncia o fluxo `mixed` v9 com o nó `biz` completo e inclui os parâmetros de WebView no `cta_url`. O Swagger e o guia de uso documentam o contrato. Os testes de regressão, build, vet e a suíte Go com detector de corridas passaram em Linux. A API local confirmou o envio ao destinatário e rejeitou configurações inválidas com HTTP 400. [Exemplo pelo Manager](wiki/guias-api/api-interactive.md#exemplo-4-abrir-uma-página-no-whatsapp-webview) · [Registro do ensaio](ensaio-botoes-20261123.md#botão-webview) · [Referência do formato](https://pkg.go.dev/github.com/meowguck-art/hypermeow-buttons#CTAWebview).
+
 ### Mudanças de comportamento a conhecer
 
 - Depois de um timeout de QR, a instância fica parada até um novo `/instance/connect`. Antes gerava QR de novo para sempre.

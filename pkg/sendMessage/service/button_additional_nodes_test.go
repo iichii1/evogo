@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"testing"
 	"time"
@@ -28,6 +30,13 @@ func TestBuildButtonMessageUsesTopLevelNativeFlow(t *testing.T) {
 			buttons:    []Button{{Type: "reply", Id: `option-"1"`, DisplayText: `Say "yes"`}},
 			wantNames:  []string{"quick_reply"},
 			wantParams: []map[string]string{{"id": `option-"1"`, "display_text": `Say "yes"`}},
+		},
+		{
+			name:       "standalone URL keeps the standard CTA",
+			number:     "5511999999999@s.whatsapp.net",
+			buttons:    []Button{{Type: "url", DisplayText: "Visit", URL: "https://example.com/"}},
+			wantNames:  []string{"cta_url"},
+			wantParams: []map[string]string{{"display_text": "Visit", "url": "https://example.com/", "merchant_url": "https://example.com/"}},
 		},
 		{
 			name:   "actions in a direct chat",
@@ -74,18 +83,66 @@ func TestBuildButtonMessageUsesTopLevelNativeFlow(t *testing.T) {
 				if err := json.Unmarshal([]byte(button.GetButtonParamsJSON()), &params); err != nil {
 					t.Fatal(err)
 				}
-				for key, want := range test.wantParams[i] {
-					if params[key] != want {
-						t.Errorf("button %d param %s = %q, want %q", i, key, params[key], want)
-					}
+				if !reflect.DeepEqual(params, test.wantParams[i]) {
+					t.Errorf("button %d params = %v, want %v", i, params, test.wantParams[i])
 				}
 			}
 			if test.buttons[0].Type == "reply" {
-				checkQuickReplyBizNode(t, nodes)
+				checkLinkedDeviceNativeFlowNodes(t, nodes)
 			} else {
 				checkButtonNodes(t, nodes, "mixed", "9", true)
 			}
 		})
+	}
+}
+
+func TestBuildWebViewButton(t *testing.T) {
+	const page = "https://example.com/page?a=one%20two&b=3#section"
+	var data ButtonStruct
+	if err := json.Unmarshal([]byte(`{"buttons":[{"type":"url","displayText":"Abrir página","url":"`+page+`","openInWhatsApp":true}]}`), &data); err != nil {
+		t.Fatal(err)
+	}
+	msg, nodes, err := buildButtonMessage(&data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buttons := msg.GetInteractiveMessage().GetNativeFlowMessage().GetButtons()
+	if len(buttons) != 1 || buttons[0].GetName() != "cta_url" {
+		t.Fatalf("expected one top-level URL button, got %v", buttons)
+	}
+	var params map[string]any
+	if err := json.Unmarshal([]byte(buttons[0].GetButtonParamsJSON()), &params); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"display_text": "Abrir página", "url": page, "merchant_url": page,
+		"webview_presentation": "full", "webview_interaction": true, "payment_link_preview": false,
+	}
+	if !reflect.DeepEqual(params, want) {
+		t.Errorf("webview params = %v, want %v", params, want)
+	}
+	checkLinkedDeviceNativeFlowNodes(t, nodes)
+}
+
+func TestBuildWebViewButtonRejectsInvalidInput(t *testing.T) {
+	for _, target := range []string{
+		"", "example.com", "//example.com", "javascript:alert(1)", "http://example.com", "https:///no-host", "https://:443",
+		"https://example.com:8443", "https://user:pass@example.com", " https://example.com", "https://example.com/has space",
+		"https://example.com\\@other.example", "https://example.com/bad%",
+	} {
+		button := Button{Type: "url", URL: target, DisplayText: "Open", OpenInWhatsApp: true}
+		if msg, nodes, err := buildButtonMessage(&ButtonStruct{Buttons: []Button{button}}, nil); !errors.Is(err, ErrInvalidSendInput) || msg != nil || nodes != nil {
+			t.Errorf("expected invalid WebView URL %q to be rejected, got %v", target, err)
+		}
+	}
+	for _, buttons := range [][]Button{
+		{{Type: "url", URL: "https://example.com", DisplayText: "Open", OpenInWhatsApp: true}, {Type: "copy"}},
+		{{Type: "url", URL: "https://example.com", DisplayText: "  ", OpenInWhatsApp: true}},
+		{{Type: "reply", DisplayText: "Open", OpenInWhatsApp: true}},
+	} {
+		if msg, nodes, err := buildButtonMessage(&ButtonStruct{Buttons: buttons}, nil); !errors.Is(err, ErrInvalidSendInput) || msg != nil || nodes != nil {
+			t.Errorf("expected invalid WebView configuration to be rejected, got %v", err)
+		}
 	}
 }
 
@@ -97,17 +154,17 @@ func TestBuildReplyButtonDirectChatUsesCompleteBizMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkQuickReplyBizNode(t, nodes)
+	checkLinkedDeviceNativeFlowNodes(t, nodes)
 }
 
-func checkQuickReplyBizNode(t *testing.T, nodes []waBinary.Node) {
+func checkLinkedDeviceNativeFlowNodes(t *testing.T, nodes []waBinary.Node) {
 	t.Helper()
 	if len(nodes) != 1 || nodes[0].Tag != "biz" {
-		t.Fatalf("quick reply must carry exactly one biz node, got %#v", nodes)
+		t.Fatalf("native flow must carry exactly one biz node, got %#v", nodes)
 	}
 	biz := nodes[0]
 	if biz.Attrs["actual_actors"] != "2" || biz.Attrs["host_storage"] != "2" {
-		t.Fatalf("unexpected quick-reply biz attributes: %#v", biz.Attrs)
+		t.Fatalf("unexpected native flow biz attributes: %#v", biz.Attrs)
 	}
 	ts, _ := biz.Attrs["privacy_mode_ts"].(string)
 	seconds, err := strconv.ParseInt(ts, 10, 64)
@@ -125,7 +182,7 @@ func checkQuickReplyBizNode(t *testing.T, nodes []waBinary.Node) {
 	decision := quality.GetChildren()
 	if quality.Tag != "quality_control" || quality.Attrs["source_type"] != "third_party" || err != nil || len(id) != 20 ||
 		len(decision) != 1 || decision[0].Tag != "decision_source" || decision[0].Attrs["value"] != "df" {
-		t.Fatalf("unexpected quick-reply quality_control: %#v", quality)
+		t.Fatalf("unexpected native flow quality_control: %#v", quality)
 	}
 }
 

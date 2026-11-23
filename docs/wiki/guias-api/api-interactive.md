@@ -1,6 +1,6 @@
 # API de Mensagens Interativas
 
-Documentação completa dos endpoints para enviar mensagens interativas no WhatsApp: botões, listas e carrosséis. Todos os endpoints são compatíveis com **Android**, **iOS (iPhone)** e **WhatsApp Web/Desktop**.
+Documentação dos endpoints para enviar botões, listas e carrosséis. A apresentação das mensagens depende do cliente WhatsApp do destinatário.
 
 ## 📋 Índice
 
@@ -106,7 +106,7 @@ curl -X POST http://localhost:4000/send/button \
 
 ### Exemplo 2: Botões Mistos (URL + Call + Copy)
 
-Podem ser combinados entre si livremente.
+Os CTAs comuns podem ser combinados entre si.
 
 ```bash
 curl -X POST http://localhost:4000/send/button \
@@ -148,6 +148,29 @@ curl -X POST http://localhost:4000/send/button \
     ]
   }'
 ```
+
+### Exemplo 4: Abrir uma página no WhatsApp (WebView)
+
+No **Manager → API Tester**, selecione `POST /send/button`, use o token da instância e envie somente um botão `url` com `openInWhatsApp: true`.
+
+```json
+{
+  "number": "DDIDDDNUMERO",
+  "title": "Acompanhe seu atendimento",
+  "description": "Consulte os detalhes na página.",
+  "footer": "Atendimento",
+  "buttons": [
+    {
+      "type": "url",
+      "displayText": "Abrir página",
+      "url": "https://example.com/",
+      "openInWhatsApp": true
+    }
+  ]
+}
+```
+
+Troque `number` pelo número do destinatário. Informe uma URL HTTPS sem credenciais e use a porta HTTPS padrão (443), se precisar indicá-la. O WhatsApp pode pedir confirmação antes de abrir a página. O cliente do destinatário decide como apresentar a página, conforme o suporte à WebView. Ao omitir `openInWhatsApp` ou enviar `false`, a EvoGo mantém o formato de CTA URL comum.
 
 ---
 

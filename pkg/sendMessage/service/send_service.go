@@ -16,11 +16,13 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/chai2010/webp"
 	config "github.com/evolution-foundation/evolution-go/pkg/config"
@@ -212,7 +214,7 @@ type ContactStruct struct {
 // The `type` field drives which of the other fields are used:
 //   - reply: uses `displayText` + `id`
 //   - copy:  uses `displayText` + `copyCode`
-//   - url:   uses `displayText` + `url`
+//   - url:   uses `displayText` + `url` and optional `openInWhatsApp`
 //   - call:  uses `displayText` + `phoneNumber`
 //   - pix:   uses `currency` + `name` + `keyType` + `key` (must be sent alone)
 type Button struct {
@@ -226,6 +228,8 @@ type Button struct {
 	CopyCode string `json:"copyCode,omitempty" example:"PROMO2026"`
 	// Target URL when type=url.
 	URL string `json:"url,omitempty" example:"https://evolutionapi.com"`
+	// Request WhatsApp's in-app browser for a single URL button with an HTTPS target.
+	OpenInWhatsApp bool `json:"openInWhatsApp,omitempty" example:"false"`
 	// Destination phone number (E.164) when type=call.
 	PhoneNumber string `json:"phoneNumber,omitempty" example:"+5582988898565"`
 	// ISO currency code for type=pix (e.g. BRL).
@@ -244,6 +248,7 @@ type Button struct {
 //   - up to 3 `reply` buttons per message;
 //   - `reply` cannot be mixed with any other type;
 //   - `pix` must be the only button in the message.
+//   - a URL button with `openInWhatsApp: true` must be sent alone.
 //
 // WhatsApp Web rendering quirk (NOT enforced by the server):
 //   - mixing `reply` with CTA buttons (copy/url/call) makes the message invisible on WhatsApp Web;
@@ -1861,9 +1866,22 @@ func buildButtonMessage(data *ButtonStruct, upload buttonMediaUpload) (*waE2E.Me
 	hasReply := false
 	hasPix := false
 	hasOtherTypes := false
+	hasWebView := false
 	replyCount := 0
 
 	for _, v := range data.Buttons {
+		if v.OpenInWhatsApp {
+			if v.Type != "url" || len(data.Buttons) != 1 {
+				return nil, nil, invalidSend("openInWhatsApp requires a single URL button")
+			}
+			if strings.TrimSpace(v.DisplayText) == "" {
+				return nil, nil, invalidSend("a WebView button requires displayText")
+			}
+			if !validWebViewURL(v.URL) {
+				return nil, nil, invalidSend("a WebView button requires an HTTPS URL without credentials or a custom port")
+			}
+			hasWebView = true
+		}
 		switch v.Type {
 		case "reply":
 			hasReply = true
@@ -1915,7 +1933,13 @@ func buildButtonMessage(data *ButtonStruct, upload buttonMediaUpload) (*waE2E.Me
 			paramsJSON = proto.String(string(jsonBytes))
 		case "url":
 			name = proto.String("cta_url")
-			jsonBytes, _ := json.Marshal(map[string]string{"display_text": v.DisplayText, "url": v.URL, "merchant_url": v.URL})
+			params := map[string]any{"display_text": v.DisplayText, "url": v.URL, "merchant_url": v.URL}
+			if v.OpenInWhatsApp {
+				params["webview_presentation"] = "full"
+				params["webview_interaction"] = true
+				params["payment_link_preview"] = false
+			}
+			jsonBytes, _ := json.Marshal(params)
 			paramsJSON = proto.String(string(jsonBytes))
 		case "call":
 			name = proto.String("cta_call")
@@ -2013,9 +2037,22 @@ func buildButtonMessage(data *ButtonStruct, upload buttonMediaUpload) (*waE2E.Me
 	msg := &waE2E.Message{InteractiveMessage: interactive}
 	if hasReply {
 		interactive.Header = buildReplyButtonHeader(data, upload)
-		return msg, quickReplyAdditionalNodes(), nil
+	}
+	if hasReply || hasWebView {
+		return msg, linkedDeviceNativeFlowNodes(), nil
 	}
 	return msg, buttonAdditionalNodes(data.Number, "mixed", "9"), nil
+}
+
+func validWebViewURL(raw string) bool {
+	if strings.IndexFunc(raw, func(r rune) bool {
+		return r == '\\' || unicode.IsSpace(r) || unicode.IsControl(r)
+	}) >= 0 {
+		return false
+	}
+	target, err := url.Parse(raw)
+	return err == nil && target.Scheme == "https" && target.Hostname() != "" && target.User == nil &&
+		(target.Port() == "" || target.Port() == "443")
 }
 
 func buttonNativeFlowNode(name, version string) waBinary.Node {
@@ -2029,8 +2066,8 @@ func buttonNativeFlowNode(name, version string) waBinary.Node {
 	}
 }
 
-func quickReplyAdditionalNodes() []waBinary.Node {
-	// A linked device uses the complete biz node for quick replies (whatsmeow #1235).
+func linkedDeviceNativeFlowNodes() []waBinary.Node {
+	// Linked devices announce these native flows with the complete biz node (whatsmeow #1235).
 	var decisionID [20]byte
 	_, _ = crypto_rand.Read(decisionID[:])
 	return []waBinary.Node{{

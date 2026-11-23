@@ -3667,7 +3667,7 @@
         },
         "/send/button": {
             "post": {
-                "description": "Send an interactive message with buttons. Each button has a `type`: `reply`, `copy`, `url`, `call` or `pix`.\n\nCombination rules enforced by the server:\n- Up to 3 `reply` buttons per message.\n- `reply` buttons cannot be mixed with any other type.\n- `pix` button must be sent ALONE (no other button in the same message).\n\nWhatsApp client rendering quirks (NOT enforced by the server, but verified in the field):\n- WhatsApp Web: only `reply`-only messages (up to 3) OR CTAs grouped together (`copy` + `url` + `call`) render correctly.\n- Do NOT mix `reply` with CTA buttons (`copy`/`url`/`call`) — the message will not appear on WhatsApp Web.\n\nRequired body fields: `number`, `title`, `description`, `footer`, `buttons`.",
+                "description": "Send an interactive message with buttons. Each button has a `type`: `reply`, `copy`, `url`, `call` or `pix`.\n\nCombination rules enforced by the server:\n- Up to 3 `reply` buttons per message.\n- `reply` buttons cannot be mixed with any other type.\n- `pix` button must be sent ALONE (no other button in the same message).\n- WebView requires a single `url` button with a label and an HTTPS address without credentials or a custom port.\n\nWebView example for the `buttons` array: `[{\"type\":\"url\",\"displayText\":\"Abrir página\",\"url\":\"https://example.com/\",\"openInWhatsApp\":true}]`.\n\nWhatsApp client rendering quirks (NOT enforced by the server, but verified in the field):\n- WhatsApp Web: only `reply`-only messages (up to 3) OR CTAs grouped together (`copy` + `url` + `call`) render correctly.\n- Do NOT mix `reply` with CTA buttons (`copy`/`url`/`call`) — the message will not appear on WhatsApp Web.\n\nRequired body fields: `number`, `title`, `description`, `footer`, `buttons`.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6180,6 +6180,11 @@
                     "description": "Merchant display name shown on the Pix sheet.",
                     "type": "string",
                     "example": "Minha Loja"
+                },
+                "openInWhatsApp": {
+                    "description": "Request WhatsApp's in-app browser for a single URL button with an HTTPS target.",
+                    "type": "boolean",
+                    "example": false
                 },
                 "phoneNumber": {
                     "description": "Destination phone number (E.164) when type=call.",
