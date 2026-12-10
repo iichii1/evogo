@@ -2783,7 +2783,7 @@ func (s *sendService) SendMessage(instance *instance_model.Instance, msg *waE2E.
 		return nil, err
 	}
 
-	go s.whatsmeowService.CallWebhook(instance, queueName, values)
+	s.whatsmeowService.DispatchWebhook(instance, queueName, values)
 
 	if s.config.AmqpGlobalEnabled || s.config.NatsGlobalEnabled {
 		go s.whatsmeowService.SendToGlobalQueues(postMap["event"].(string), values, instance.Id)
@@ -3222,7 +3222,7 @@ func (s *sendService) sendStatusWebhook(messageSent *MessageSendStruct, instance
 		s.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Failed to marshal webhook payload: %v", instance.Id, err)
 		return
 	}
-	go s.whatsmeowService.CallWebhook(instance, "sendstatus", values)
+	s.whatsmeowService.DispatchWebhook(instance, "sendstatus", values)
 	if s.config.AmqpGlobalEnabled || s.config.NatsGlobalEnabled {
 		go s.whatsmeowService.SendToGlobalQueues("SendStatus", values, instance.Id)
 	}

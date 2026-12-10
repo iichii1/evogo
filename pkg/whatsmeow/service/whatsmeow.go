@@ -59,6 +59,7 @@ type WhatsmeowService interface {
 	ReconnectClient(instanceId string) error
 	ClearInstanceCache(instanceId string, token string) error
 	CallWebhook(instance *instance_model.Instance, queueName string, jsonData []byte)
+	DispatchWebhook(instance *instance_model.Instance, queueName string, jsonData []byte)
 	SendToGlobalQueues(event string, jsonData []byte, userId string)
 	ForceUpdateJid(instanceId string, number string) error
 	UpdateInstanceSettings(instanceId string) error
@@ -122,6 +123,9 @@ type whatsmeowService struct {
 	// storeContainer é um ponteiro para que os métodos com receiver por valor
 	// (como StartClient) compartilhem o mesmo container.
 	storeContainer *storeContainerHolder
+	// eventDispatcher leva os eventos de cada instância ao webhook na ordem em
+	// que foram produzidos (DispatchWebhook).
+	eventDispatcher *eventDispatcher
 }
 
 // storeContainerHolder guarda o sqlstore.Container do whatsmeow, criado uma
@@ -803,7 +807,7 @@ func (w whatsmeowService) teardownClient(cd *ClientData, session *runtimestate.S
 		return
 	}
 
-	go w.CallWebhook(cd.Instance, queueName, values)
+	w.DispatchWebhook(cd.Instance, queueName, values)
 
 	if w.config.AmqpGlobalEnabled || w.config.NatsGlobalEnabled {
 		go w.SendToGlobalQueues("LoggedOut", values, mycli.userID)
@@ -977,7 +981,7 @@ func (mycli *MyClient) handleQRCodes(codes []string) {
 			}
 			queueName := strings.ToLower(fmt.Sprintf("%s.%s", instanceID, "QRCode"))
 			if values, err := json.Marshal(postMap); err == nil {
-				go mycli.service.CallWebhook(mycli.Instance, queueName, values)
+				mycli.service.DispatchWebhook(mycli.Instance, queueName, values)
 				if mycli.config.AmqpGlobalEnabled || mycli.config.NatsGlobalEnabled {
 					go mycli.service.SendToGlobalQueues("QRCode", values, instanceID)
 				}
@@ -1039,7 +1043,7 @@ func (mycli *MyClient) teardownQR(reason string, forceLogout bool) {
 	}
 	queueName := strings.ToLower(fmt.Sprintf("%s.%s", instanceID, "QRTimeout"))
 	if values, err := json.Marshal(postMap); err == nil {
-		go mycli.service.CallWebhook(mycli.Instance, queueName, values)
+		mycli.service.DispatchWebhook(mycli.Instance, queueName, values)
 		if mycli.config.AmqpGlobalEnabled || mycli.config.NatsGlobalEnabled {
 			go mycli.service.SendToGlobalQueues("QRTimeout", values, instanceID)
 		}
@@ -1978,7 +1982,7 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 			buttonClickJSON, err := json.Marshal(buttonClickMap)
 			if err == nil {
 				buttonClickQueue := strings.ToLower(fmt.Sprintf("%s.buttonclick", userID))
-				go mycli.service.CallWebhook(mycli.Instance, buttonClickQueue, buttonClickJSON)
+				mycli.service.DispatchWebhook(mycli.Instance, buttonClickQueue, buttonClickJSON)
 				if mycli.config.AmqpGlobalEnabled || mycli.config.NatsGlobalEnabled {
 					go mycli.service.SendToGlobalQueues("ButtonClick", buttonClickJSON, mycli.userID)
 				}
@@ -2143,7 +2147,7 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] ===== DISPATCHING LOGGEDOUT EVENT ===== Queue: %s", mycli.userID, queueName)
 
 			// Enviar para webhook/RabbitMQ
-			go mycli.service.CallWebhook(mycli.Instance, queueName, values)
+			mycli.service.DispatchWebhook(mycli.Instance, queueName, values)
 
 			if mycli.config.AmqpGlobalEnabled || mycli.config.NatsGlobalEnabled {
 				mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Sending LoggedOut to global queues - AMQP: %v, NATS: %v", mycli.userID, mycli.config.AmqpGlobalEnabled, mycli.config.NatsGlobalEnabled)
@@ -2389,7 +2393,7 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 		dataSize := len(values)
 		mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] ===== DISPATCHING WEBHOOK ===== Event: %s, Queue: %s, DataSize: %d bytes", mycli.userID, eventType, queueName, dataSize)
 
-		go mycli.service.CallWebhook(mycli.Instance, queueName, values)
+		mycli.service.DispatchWebhook(mycli.Instance, queueName, values)
 
 		if mycli.config.AmqpGlobalEnabled || mycli.config.NatsGlobalEnabled {
 			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Sending to global queues - Event: %s, AMQP: %v, NATS: %v", mycli.userID, eventType, mycli.config.AmqpGlobalEnabled, mycli.config.NatsGlobalEnabled)
@@ -3138,6 +3142,7 @@ func NewWhatsmeowService(
 		passkeyCeremony:    ceremony.NewStore(),
 		mediaRetries:       newMediaRetryWaiters(),
 		storeContainer:     &storeContainerHolder{},
+		eventDispatcher:    newEventDispatcher(),
 	}
 }
 
