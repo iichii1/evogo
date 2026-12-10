@@ -19,18 +19,34 @@ import (
 type webhookProducer struct {
 	url           string
 	loggerWrapper *logger_wrapper.LoggerManager
+	// outbox guarda no banco o que não foi entregue. nil: entrega só em
+	// memória, com cinco tentativas, como antes (WEBHOOK_OUTBOX_ENABLED=false).
+	outbox *Outbox
 }
 
 func NewWebhookProducer(
 	url string,
 	loggerWrapper *logger_wrapper.LoggerManager,
+	outbox *Outbox,
 ) producer_interfaces.Producer {
 	return &webhookProducer{
 		url:           url,
 		loggerWrapper: loggerWrapper,
+		outbox:        outbox,
 	}
 }
 
+// transientEvents são os eventos de presença: dizem como algo está agora e
+// perdem o sentido em segundos. Não são guardados nem repetidos; reenviado
+// depois de uma queda, um "digitando" de minutos atrás apareceria como atual.
+var transientEvents = map[string]bool{
+	"presence":     true,
+	"chatpresence": true,
+}
+
+// Produce entrega o evento ao webhook global (WEBHOOK_URL) e ao da instância.
+// Com a fila ligada, o evento é gravado antes de Produce voltar e sai na ordem
+// em que entrou, um de cada vez por instância e URL.
 func (p *webhookProducer) Produce(
 	queueName string,
 	payload []byte,
@@ -42,12 +58,17 @@ func (p *webhookProducer) Produce(
 	if len(splitQueue) < 2 {
 		return nil
 	}
+	transient := transientEvents[strings.ToLower(splitQueue[len(splitQueue)-1])]
 
-	if p.url != "" {
-		go p.sendWebhookWithRetry(p.url, payload, 5, 30*time.Second, userID)
-	}
-	if webhookUrl != "" {
-		go p.sendWebhookWithRetry(webhookUrl, payload, 5, 30*time.Second, userID)
+	for _, url := range []string{p.url, webhookUrl} {
+		if url == "" {
+			continue
+		}
+		if p.outbox != nil {
+			p.outbox.Enqueue(userID, url, payload, transient)
+			continue
+		}
+		go p.sendWebhookWithRetry(url, payload, 5, 30*time.Second, userID)
 	}
 
 	return nil

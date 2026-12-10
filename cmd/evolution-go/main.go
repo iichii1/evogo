@@ -50,6 +50,7 @@ import (
 	message_model "github.com/evolution-foundation/evolution-go/pkg/message/model"
 	message_repository "github.com/evolution-foundation/evolution-go/pkg/message/repository"
 	message_service "github.com/evolution-foundation/evolution-go/pkg/message/service"
+	"github.com/evolution-foundation/evolution-go/pkg/metrics"
 	auth_middleware "github.com/evolution-foundation/evolution-go/pkg/middleware"
 	newsletter_handler "github.com/evolution-foundation/evolution-go/pkg/newsletter/handler"
 	newsletter_service "github.com/evolution-foundation/evolution-go/pkg/newsletter/service"
@@ -83,7 +84,9 @@ func init() {
 	}
 }
 
-func setupRouter(db *gorm.DB, authDB *sql.DB, sqliteDB *sql.DB, config *config.Config, conn *amqp.Connection, exPath string, runtimeCtx *core.RuntimeContext) *gin.Engine {
+// setupRouter monta as rotas e os serviços. A função devolvida para o que
+// precisa terminar no desligamento (a fila do webhook).
+func setupRouter(db *gorm.DB, authDB *sql.DB, sqliteDB *sql.DB, config *config.Config, conn *amqp.Connection, exPath string, runtimeCtx *core.RuntimeContext) (*gin.Engine, func()) {
 	clientPointer := runtimestate.New[string, *whatsmeow.Client]()
 
 	loggerWrapper := logger_wrapper.NewLoggerManager(config)
@@ -129,7 +132,8 @@ func setupRouter(db *gorm.DB, authDB *sql.DB, sqliteDB *sql.DB, config *config.C
 		)
 	}
 
-	webhookProducer := webhook_producer.NewWebhookProducer(config.WebhookUrl, loggerWrapper)
+	webhookOutbox := newWebhookOutbox(config, db, loggerWrapper)
+	webhookProducer := webhook_producer.NewWebhookProducer(config.WebhookUrl, loggerWrapper, webhookOutbox)
 	websocketProducer := websocket_producer.NewWebsocketProducer(loggerWrapper)
 
 	// Cria filas globais se o RabbitMQ global estiver habilitado
@@ -258,7 +262,28 @@ func setupRouter(db *gorm.DB, authDB *sql.DB, sqliteDB *sql.DB, config *config.C
 		websocket_producer.ServeWs(c.Writer, c.Request, instanceId, websocketProducer)
 	})
 
-	return r
+	return r, func() {
+		if webhookOutbox != nil {
+			webhookOutbox.Close()
+		}
+	}
+}
+
+// newWebhookOutbox cria a fila do webhook, que guarda no banco o que o destino
+// ainda não recebeu, ou devolve nil com WEBHOOK_OUTBOX_ENABLED=false (entrega só
+// em memória, com cinco tentativas, como antes).
+func newWebhookOutbox(cfg *config.Config, db *gorm.DB, loggerWrapper *logger_wrapper.LoggerManager) *webhook_producer.Outbox {
+	if !cfg.WebhookOutboxEnabled {
+		logger.LogWarn("Webhook outbox disabled (WEBHOOK_OUTBOX_ENABLED=false): undelivered webhooks are kept only in memory")
+		return nil
+	}
+	outbox := webhook_producer.NewOutbox(webhook_producer.NewGormOutboxStore(db), webhook_producer.OutboxConfig{
+		MaxAge:    cfg.WebhookOutboxMaxAge,
+		MaxEvents: cfg.WebhookOutboxMaxEvents,
+		MaxBytes:  cfg.WebhookOutboxMaxBytes,
+	}, loggerWrapper)
+	metrics.SetWebhookOutbox(outbox.Stats)
+	return outbox
 }
 
 // serverDependencies liga o health check e as métricas aos bancos e aos clientes
@@ -301,7 +326,7 @@ func serverDependencies(db *gorm.DB, authDB *sql.DB, clients *runtimestate.Map[s
 }
 
 func migrate(db *gorm.DB) {
-	err := db.AutoMigrate(&instance_model.Instance{}, &message_model.Message{}, &label_model.Label{})
+	err := db.AutoMigrate(&instance_model.Instance{}, &message_model.Message{}, &label_model.Label{}, &webhook_producer.OutboxEvent{})
 
 	if err != nil {
 		log.Fatal(err)
@@ -444,7 +469,7 @@ func main() {
 		logger.LogInfo("RabbitMQ URL not configured, skipping RabbitMQ connection")
 	}
 
-	r := setupRouter(db, authDB, sqliteDB, cfg, conn, exPath, runtimeCtx)
+	r, closeRouter := setupRouter(db, authDB, sqliteDB, cfg, conn, exPath, runtimeCtx)
 
 	// Graceful shutdown with heartbeat
 	heartbeatCtx, heartbeatCancel := context.WithCancel(context.Background())
@@ -481,6 +506,9 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.LogError("[SHUTDOWN] Server forced to shutdown: %v", err)
 	}
+
+	// Os webhooks ainda não entregues ficam no banco e saem na próxima subida.
+	closeRouter()
 
 	logger.LogInfo("[SHUTDOWN] Server exited")
 }

@@ -71,8 +71,15 @@ type Config struct {
 	SendQueueMaxInterval time.Duration
 	SendQueueMaxPending  int
 	SendQueueMaxWait     time.Duration
-	LogDirectory  string
-	LogCompress   bool
+	// Fila do webhook (pkg/events/webhook): guarda no banco o que não foi
+	// entregue. Ligada por padrão; zero nos limites usa o padrão da fila.
+	WebhookOutboxEnabled   bool
+	WebhookOutboxMaxAge    time.Duration
+	WebhookOutboxMaxEvents int
+	WebhookOutboxMaxBytes  int64
+
+	LogDirectory string
+	LogCompress  bool
 }
 
 // EnsureDBExists connects to postgres (without the target database) and creates it if it doesn't exist.
@@ -343,6 +350,12 @@ func Load() *Config {
 	sendQueueMaxPending := envInt(config_env.SEND_QUEUE_MAX_PENDING, 100)
 	sendQueueMaxWaitSeconds := envInt(config_env.SEND_QUEUE_MAX_WAIT_SECONDS, 50)
 
+	// Fila do webhook. Só "false" desliga; os limites inválidos viram o padrão.
+	webhookOutboxEnabled := os.Getenv(config_env.WEBHOOK_OUTBOX_ENABLED) != "false"
+	webhookOutboxMaxAgeHours := envInt(config_env.WEBHOOK_OUTBOX_MAX_AGE_HOURS, 72)
+	webhookOutboxMaxEvents := envInt(config_env.WEBHOOK_OUTBOX_MAX_EVENTS, 50000)
+	webhookOutboxMaxMB := envInt(config_env.WEBHOOK_OUTBOX_MAX_MB, 256)
+
 	logDirectory := os.Getenv(config_env.LOG_DIRECTORY)
 	if logDirectory == "" {
 		logDirectory = "./logs" // Default logs directory
@@ -398,8 +411,14 @@ func Load() *Config {
 		SendQueueMaxInterval: time.Duration(sendQueueMaxMs) * time.Millisecond,
 		SendQueueMaxPending:  sendQueueMaxPending,
 		SendQueueMaxWait:     time.Duration(sendQueueMaxWaitSeconds) * time.Second,
-		LogDirectory:         logDirectory,
-		LogCompress:          logCompress,
+
+		WebhookOutboxEnabled:   webhookOutboxEnabled,
+		WebhookOutboxMaxAge:    time.Duration(webhookOutboxMaxAgeHours) * time.Hour,
+		WebhookOutboxMaxEvents: webhookOutboxMaxEvents,
+		WebhookOutboxMaxBytes:  int64(webhookOutboxMaxMB) << 20,
+
+		LogDirectory: logDirectory,
+		LogCompress:  logCompress,
 	}
 
 	minioEnabled := os.Getenv(config_env.MINIO_ENABLED) == "true"

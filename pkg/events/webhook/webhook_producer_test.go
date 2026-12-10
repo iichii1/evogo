@@ -41,6 +41,12 @@ func readLog(t *testing.T, dir, instance string) string {
 	return string(raw)
 }
 
+// logHas diz se o log da instância já tem o texto; serve para esperar uma linha.
+func logHas(dir, instance, text string) bool {
+	raw, err := os.ReadFile(filepath.Join(dir, instance, "instance.log"))
+	return err == nil && strings.Contains(string(raw), text)
+}
+
 func TestWebhookCountsDeliveryAndFailedAttempts(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

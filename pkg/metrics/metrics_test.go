@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestCounterIsSafeForConcurrentUse(t *testing.T) {
@@ -117,5 +118,53 @@ func TestProcessExposesTheProcessCounters(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "# TYPE evogo_send_queue_waiting gauge") {
 		t.Errorf("gauge da fila ausente:\n%s", out.String())
+	}
+}
+
+// O acúmulo do webhook é lido na hora da coleta: a idade do mais antigo cresce
+// mesmo sem evento novo. Sem fila ligada, os valores saem zerados.
+func TestProcessExposesTheWebhookOutbox(t *testing.T) {
+	t.Cleanup(func() { SetWebhookOutbox(nil) })
+	before := WebhookDroppedMaxAge.Value()
+	WebhookDroppedMaxAge.Inc()
+	t.Cleanup(func() { WebhookDroppedMaxAge.n.Store(before) })
+
+	write := func() string {
+		var out bytes.Buffer
+		if err := Write(&out, Process()); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+
+	got := write()
+	for _, want := range []string{
+		"evogo_webhook_pending 0\n",
+		"evogo_webhook_pending_bytes 0\n",
+		"evogo_webhook_oldest_pending_seconds 0\n",
+		"# TYPE evogo_webhook_dropped_total counter",
+		`evogo_webhook_dropped_total{reason="max_age"} `,
+		`evogo_webhook_dropped_total{reason="max_events"} `,
+		`evogo_webhook_dropped_total{reason="max_bytes"} `,
+		`evogo_webhook_dropped_total{reason="transient"} `,
+		"# TYPE evogo_webhook_persist_failures_total counter",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("sem fila, a saída deveria conter %q:\n%s", want, got)
+		}
+	}
+
+	SetWebhookOutbox(func() OutboxStats {
+		return OutboxStats{Pending: 7, PendingBytes: 2048, Oldest: time.Now().Add(-90 * time.Second)}
+	})
+	got = write()
+	for _, want := range []string{
+		"evogo_webhook_pending 7\n",
+		"evogo_webhook_pending_bytes 2048\n",
+		"evogo_webhook_oldest_pending_seconds 90\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("com a fila, a saída deveria conter %q:\n%s", want, got)
+		}
 	}
 }

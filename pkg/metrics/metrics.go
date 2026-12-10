@@ -11,9 +11,11 @@ package metrics
 import (
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // Counter é um contador que só cresce e pode ser usado de qualquer goroutine.
@@ -40,11 +42,23 @@ var (
 	InstanceDisconnects Counter
 	// WebhookDelivered conta os webhooks entregues com resposta 2xx.
 	WebhookDelivered Counter
-	// WebhookAttemptFailures conta cada tentativa de webhook que falhou (o
-	// produtor tenta até 5 vezes).
+	// WebhookAttemptFailures conta cada tentativa de webhook que falhou.
 	WebhookAttemptFailures Counter
-	// WebhookGivenUp conta os webhooks descartados depois da última tentativa.
+	// WebhookGivenUp conta os webhooks descartados depois da última tentativa:
+	// recusados pelo destino (4xx) e, sem o acúmulo, os que esgotaram as cinco
+	// tentativas em memória.
 	WebhookGivenUp Counter
+	// WebhookDropped* contam os webhooks tirados do acúmulo sem entrega, por
+	// motivo: passaram da idade máxima, a instância passou do limite de eventos
+	// ou de bytes guardados, ou eram de presença e já não valiam (presença não é
+	// guardada nem repetida).
+	WebhookDroppedMaxAge    Counter
+	WebhookDroppedMaxEvents Counter
+	WebhookDroppedMaxBytes  Counter
+	WebhookDroppedTransient Counter
+	// WebhookPersistFailures conta os webhooks que não puderam ser gravados no
+	// banco e ficaram só na memória (uma reinicialização os perde).
+	WebhookPersistFailures Counter
 
 	// SendQueueDelayed conta as mensagens que esperaram a vez na fila de envio.
 	SendQueueDelayed Counter
@@ -59,6 +73,34 @@ var (
 	// SendQueueWaiting é quantas mensagens esperam a vez agora (sobe e desce).
 	SendQueueWaiting atomic.Int64
 )
+
+// OutboxStats é o acúmulo de webhooks esperando entrega num instante.
+type OutboxStats struct {
+	Pending      int
+	PendingBytes int64
+	// Oldest é quando o evento mais antigo foi guardado; zero sem acúmulo.
+	Oldest time.Time
+}
+
+var outboxSource atomic.Pointer[func() OutboxStats]
+
+// SetWebhookOutbox liga as métricas do acúmulo de webhooks a quem o mantém. O
+// valor é lido na hora da coleta, porque a idade do mais antigo cresce mesmo sem
+// evento novo.
+func SetWebhookOutbox(source func() OutboxStats) {
+	if source == nil {
+		outboxSource.Store(nil)
+		return
+	}
+	outboxSource.Store(&source)
+}
+
+func webhookOutboxStats() OutboxStats {
+	if source := outboxSource.Load(); source != nil {
+		return (*source)()
+	}
+	return OutboxStats{}
+}
 
 // Kind é o tipo da métrica no formato Prometheus.
 type Kind string
@@ -96,12 +138,35 @@ func Process() []Metric {
 	if waiting < 0 {
 		waiting = 0
 	}
+	outbox := webhookOutboxStats()
+	oldestSeconds := 0.0
+	if !outbox.Oldest.IsZero() {
+		oldestSeconds = math.Max(0, math.Floor(time.Since(outbox.Oldest).Seconds()))
+	}
+	dropped := func(reason string, c *Counter) Sample {
+		return Sample{Labels: map[string]string{"reason": reason}, Value: float64(c.Value())}
+	}
 	return []Metric{
 		counter("evogo_instance_reconnects_total", "Reconexões de cliente iniciadas, automáticas ou pedidas pela API.", &InstanceReconnects),
 		counter("evogo_instance_disconnects_total", "Quedas inesperadas de conexão com o WhatsApp.", &InstanceDisconnects),
 		counter("evogo_webhook_delivered_total", "Webhooks entregues com resposta 2xx.", &WebhookDelivered),
 		counter("evogo_webhook_attempt_failures_total", "Tentativas de webhook que falharam.", &WebhookAttemptFailures),
 		counter("evogo_webhook_given_up_total", "Webhooks descartados depois da última tentativa.", &WebhookGivenUp),
+		{
+			Name: "evogo_webhook_dropped_total",
+			Help: "Webhooks tirados do acúmulo sem entrega, por motivo.",
+			Kind: KindCounter,
+			Samples: []Sample{
+				dropped("max_age", &WebhookDroppedMaxAge),
+				dropped("max_events", &WebhookDroppedMaxEvents),
+				dropped("max_bytes", &WebhookDroppedMaxBytes),
+				dropped("transient", &WebhookDroppedTransient),
+			},
+		},
+		counter("evogo_webhook_persist_failures_total", "Webhooks que não puderam ser gravados no banco e ficaram só na memória.", &WebhookPersistFailures),
+		Gauge("evogo_webhook_pending", "Webhooks guardados esperando entrega.", float64(outbox.Pending)),
+		Gauge("evogo_webhook_pending_bytes", "Bytes dos webhooks guardados esperando entrega.", float64(outbox.PendingBytes)),
+		Gauge("evogo_webhook_oldest_pending_seconds", "Idade, em segundos, do webhook mais antigo esperando entrega.", oldestSeconds),
 		counter("evogo_send_queue_delayed_total", "Mensagens que esperaram a vez na fila de envio.", &SendQueueDelayed),
 		counter("evogo_send_queue_wait_milliseconds_total", "Tempo total que as mensagens esperaram na fila de envio.", &SendQueueWaitMilliseconds),
 		counter("evogo_send_queue_rejected_full_total", "Mensagens recusadas porque a fila da instância estava cheia.", &SendQueueRejectedFull),
