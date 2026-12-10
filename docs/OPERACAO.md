@@ -53,8 +53,13 @@ curl -H "apikey: $GLOBAL_API_KEY" http://localhost:4000/metrics
 | `evogo_instance_reconnects_total` | counter | Reconexões iniciadas (automáticas ou pela API) |
 | `evogo_instance_disconnects_total` | counter | Quedas inesperadas de conexão |
 | `evogo_webhook_delivered_total` | counter | Webhooks entregues (2xx) |
-| `evogo_webhook_attempt_failures_total` | counter | Tentativas de webhook que falharam (cada webhook tenta até 5 vezes) |
-| `evogo_webhook_given_up_total` | counter | Webhooks descartados depois da última tentativa |
+| `evogo_webhook_attempt_failures_total` | counter | Tentativas de webhook que falharam (o evento continua na fila e é tentado de novo) |
+| `evogo_webhook_given_up_total` | counter | Webhooks recusados pelo receptor (4xx) e descartados depois de 3 tentativas; com `WEBHOOK_OUTBOX_ENABLED=false`, os descartados depois das 5 tentativas |
+| `evogo_webhook_dropped_total{reason}` | counter | Webhooks tirados da fila sem entrega, por motivo: `max_age`, `max_events` e `max_bytes` (os limites da fila) e `transient` (presença que não saiu na hora) |
+| `evogo_webhook_persist_failures_total` | counter | Webhooks que o banco não gravou e ficaram só na memória |
+| `evogo_webhook_pending` | gauge | Webhooks guardados esperando entrega |
+| `evogo_webhook_pending_bytes` | gauge | Tamanho dos corpos guardados |
+| `evogo_webhook_oldest_pending_seconds` | gauge | Idade do webhook mais antigo esperando entrega |
 | `evogo_send_queue_waiting` | gauge | Mensagens esperando a vez na fila de envio agora |
 | `evogo_send_queue_delayed_total` | counter | Mensagens que esperaram a vez |
 | `evogo_send_queue_wait_milliseconds_total` | counter | Tempo total esperado na fila |
@@ -72,7 +77,8 @@ O que vigiar (foram os defeitos que só apareceram tarde no upstream):
 - **Vazamento de pool:** `evogo_db_open_connections` crescendo a cada reconexão e nunca voltando; ou `evogo_db_open_connections` encostado em `evogo_db_max_open_connections` com `evogo_db_wait_count_total` subindo.
 - **Loop de reconexão:** `rate(evogo_instance_disconnects_total[5m])` e `rate(evogo_instance_reconnects_total[5m])` altos e constantes.
 - **Instâncias fora:** `evogo_clients - evogo_clients_connected` diferente de zero por muito tempo.
-- **Receptor de webhook com problema:** `rate(evogo_webhook_attempt_failures_total[5m])` subindo; `evogo_webhook_given_up_total` subindo significa eventos perdidos.
+- **Receptor de webhook com problema:** `evogo_webhook_pending` e `evogo_webhook_oldest_pending_seconds` crescendo, com `rate(evogo_webhook_attempt_failures_total[5m])` subindo. Os eventos ficam guardados; perdidos são os que aparecem em `evogo_webhook_dropped_total` e `evogo_webhook_given_up_total`.
+- **Fila do webhook sem banco:** `evogo_webhook_persist_failures_total` subindo; esses eventos se perdem se o servidor reiniciar.
 
 Os contadores zeram quando o processo reinicia (comportamento normal de contador do Prometheus, que `rate()` já trata). O pool do `sqlstore` do whatsmeow com PostgreSQL é o mesmo `authDatabase`. Com SQLite o whatsmeow abre o próprio pool e ele não aparece aqui.
 
@@ -98,6 +104,32 @@ Como funciona:
 - Vale para as rotas `/send/*` que escrevem a um contato, grupo ou canal. Fora da fila: Status (`/send/status/*`), votos de enquete, reações, edição, exclusão e marcar como lido.
 - A fila é em memória: reiniciar o servidor descarta o que está esperando (as requisições HTTP em espera caem junto).
 - Exemplo: `SEND_QUEUE_MIN_INTERVAL_MS=4000`, `SEND_QUEUE_MAX_INTERVAL_MS=9000` envia uma mensagem a cada 4 a 9 segundos por instância, no máximo cerca de 8 a 15 por minuto. **Não há valor "seguro" garantido**: o WhatsApp decide o que é abuso, e o ritmo ideal depende da idade da conta, do conteúdo e de quantos contatos já falaram com ela.
+
+## Fila do webhook
+
+Antes cada webhook tinha cinco tentativas, com 30 segundos entre elas, e era descartado depois: uma queda do receptor de mais de uns dois minutos, ou uma reinicialização da EvoGo no meio das tentativas, perdia os eventos do intervalo. Agora cada evento é gravado na tabela `webhook_outbox`, no mesmo PostgreSQL das instâncias, antes da primeira tentativa, e só sai de lá quando o receptor responde 2xx.
+
+**Vem ligada.** Os limites valem para cada fila (instância e URL):
+
+| Variável | Padrão | O que faz |
+|---|---|---|
+| `WEBHOOK_OUTBOX_ENABLED` | `true` | `false` volta à entrega só em memória, com 5 tentativas e 30 segundos entre elas. |
+| `WEBHOOK_OUTBOX_MAX_AGE_HOURS` | `72` | Idade máxima de um evento guardado; mais velho que isso, sai sem entrega. |
+| `WEBHOOK_OUTBOX_MAX_EVENTS` | `50000` | Quantos eventos a fila guarda, no máximo. |
+| `WEBHOOK_OUTBOX_MAX_MB` | `256` | Quantos megabytes de corpos a fila guarda, no máximo. |
+
+Passando de um limite, saem os eventos mais antigos (`evogo_webhook_dropped_total`, com o motivo, e uma linha de erro no log da instância). Valor inválido ou zero usa o padrão.
+
+Como funciona:
+
+- Cada instância tem uma fila por URL (o webhook global e o da instância são filas separadas), com um trabalhador só: os eventos saem um de cada vez, na ordem em que o WhatsApp os produziu. Um evento que falha segura os seguintes da mesma fila, nunca os das outras instâncias.
+- Depois de uma falha passageira (sem resposta, 5xx, 408, 425 ou 429), a espera dobra de 1 segundo até 1 minuto e respeita o `Retry-After` do receptor, até 1 minuto. Cada tentativa tem 60 segundos de limite.
+- Os outros 4xx são recusa do próprio evento: ele é tentado 3 vezes e descartado (`evogo_webhook_given_up_total`), para não travar a fila.
+- Presença (`PRESENCE` e `CHAT_PRESENCE`, como "digitando") não é guardada nem repetida: tem uma tentativa e, com a fila travada, sai na hora (`reason="transient"`). Reenviada depois de uma queda, apareceria como atual.
+- Na inicialização, o que ficou na tabela é retomado antes dos eventos novos. Se o banco falhar ao apagar um evento já entregue, ele é entregue de novo na próxima inicialização: o receptor precisa ignorar repetições (o Whatsflow ignora).
+- Se o banco não grava, o evento segue só na memória (`evogo_webhook_persist_failures_total` e um aviso no log a cada minuto) e se perde se o servidor reiniciar.
+- Até 128 corpos por fila ficam na memória; numa fila maior, os outros são lidos do banco na vez de cada um.
+- **Disco no pior caso:** `WEBHOOK_OUTBOX_MAX_MB` por fila. Com o padrão e N instâncias com o receptor fora do ar, até N × 256 MB na tabela (o dobro se houver também `WEBHOOK_URL` global fora do ar). Ajuste o limite ao disco do servidor.
 
 ## Logs
 

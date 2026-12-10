@@ -72,6 +72,10 @@ POSTGRES_USERS_DB=postgresql://user:pass@host:5432/evogo_users?sslmode=disable
 | `EVENT_IGNORE_GROUP` | `false` | Ignorar eventos de grupos |
 | `EVENT_IGNORE_STATUS` | `true` | Ignorar eventos de status/stories |
 | `WEBHOOK_URL` | - | URL para callbacks HTTP |
+| `WEBHOOK_OUTBOX_ENABLED` | `true` | Guarda no banco o webhook ainda não entregue, até o receptor responder 2xx ([OPERACAO.md](../../OPERACAO.md#fila-do-webhook)); `false` volta a 5 tentativas só em memória |
+| `WEBHOOK_OUTBOX_MAX_AGE_HOURS` | `72` | Idade máxima de um webhook guardado |
+| `WEBHOOK_OUTBOX_MAX_EVENTS` | `50000` | Webhooks guardados por instância e URL, no máximo |
+| `WEBHOOK_OUTBOX_MAX_MB` | `256` | Megabytes guardados por instância e URL, no máximo |
 
 ---
 

@@ -87,8 +87,8 @@ Envia eventos via HTTP POST para uma URL que você configurar. É o método mais
 
 ### Características
 
-- **Retry automático**: 5 tentativas com intervalo de 30 segundos entre cada tentativa
-- **Timeout**: Configurável
+- **Entrega garantida**: o evento fica guardado no banco até o receptor responder 2xx, e sai na ordem em que o WhatsApp o produziu ([OPERACAO.md](../../OPERACAO.md#fila-do-webhook))
+- **Timeout**: 60 segundos por tentativa
 - **Content-Type**: `application/json`
 - **Método**: HTTP POST
 
@@ -122,8 +122,8 @@ Quando um evento ocorre no WhatsApp:
 
 1. **Webhook Global**: Se configurado via `WEBHOOK_URL`, todos os eventos são enviados para esta URL
 2. **Webhook por Instância**: Se configurado no `POST /instance/connect`, eventos daquela instância vão para a URL específica
-3. **Retry Automático**: Se a requisição falhar, o Evolution GO tenta novamente até 5 vezes
-4. **Intervalo**: 30 segundos entre cada tentativa
+3. **Fila**: o evento é gravado no banco antes da primeira tentativa e só sai de lá com uma resposta 2xx
+4. **Repetição**: sem resposta, com 5xx, 408, 425 ou 429, a espera dobra de 1 segundo até 1 minuto (respeitando o `Retry-After`); outro 4xx é recusa do evento, tentado 3 vezes e descartado. O receptor deve ignorar um evento repetido
 
 ### Requisição HTTP
 
