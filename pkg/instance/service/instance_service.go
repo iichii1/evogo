@@ -336,28 +336,22 @@ func (i instances) Reconnect(instance *instance_model.Instance) error {
 }
 
 func (i instances) Disconnect(instance *instance_model.Instance) (*instance_model.Instance, error) {
-	client := i.clientPointer.Get(instance.Id)
-	wasLoggedIn := client != nil && client.IsConnected() && client.IsLoggedIn()
-
 	// Para o cliente mesmo que ele esteja travado/desconectado; antes um
 	// cliente morto fazia o disconnect falhar com "no active session found"
 	// e só reiniciar o processo resolvia (#185). O cliente não é reiniciado.
+	//
+	// A configuração da instância fica como está. Antes, com a conta logada, o
+	// disconnect apagava os eventos assinados (Events = ""): era o jeito do
+	// upstream de calar um cliente que o disconnect não parava, e a fase 3
+	// passou a pará-lo. Apagar contrariava #111 (connect sem "subscribe" mantém
+	// os eventos) e, num connect sem "subscribe" depois do disconnect, a
+	// instância voltava assinando só MESSAGE.
 	if !i.whatsmeowService.StopClient(instance.Id, "disconnected via API") {
 		i.loggerWrapper.GetLogger(instance.Id).LogWarn("[%s] Ignoring disconnect as it was not connected", instance.Id)
 		return instance, nil
 	}
 
 	i.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Disconnection successful", instance.Id)
-
-	if wasLoggedIn {
-		instance.Events = ""
-
-		err := i.instanceRepository.Update(instance)
-		if err != nil {
-			return instance, err
-		}
-	}
-
 	return instance, nil
 }
 
