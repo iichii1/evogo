@@ -1262,9 +1262,13 @@ Para enviar para JIDs já formatados (grupos, etc), use `formatJid: false`.
 | 400 | `message body is required` | Forneça o campo `text` ou conteúdo |
 | 400 | `minimum 2 options are required` | Enquetes precisam de pelo menos 2 opções |
 | 400 | `Invalid file format` | Formato de arquivo não suportado |
+| 400 | `number X is not registered on WhatsApp` | Número não existe no WhatsApp |
+| 409 | `"code": "instance_not_logged_in"` (o texto contém `instance is not logged in`) | Instância sem conta pareada: conecte e leia o QR code |
+| 409 | `"code": "instance_disconnected"` (`client disconnected` ou `no active session found`) | Instância sem conexão: reconecte e tente de novo |
+| 429 | Fila de envio da instância cheia, com o cabeçalho `Retry-After` | Espere os segundos do `Retry-After` |
 | 500 | `instance not found` | Instância não existe ou não está conectada |
-| 500 | `client disconnected` | Instância desconectada, reconecte |
-| 500 | `number X is not registered on WhatsApp` | Número não existe no WhatsApp |
+
+400, 409 e 429 saem antes de qualquer envio ao WhatsApp: nada foi enviado, e dá para corrigir e tentar de novo. Um 500 pode ter acontecido depois do envio; confira antes de repetir, para não mandar a mensagem duas vezes. Antes, a instância desconectada e o número fora do WhatsApp também respondiam 500.
 
 ---
 

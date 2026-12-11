@@ -64,6 +64,16 @@ func invalidSend(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrInvalidSendInput}, args...)...)
 }
 
+// rejectInput marca err como pedido inválido (ErrInvalidSendInput, 400) sem
+// mudar o texto, que clientes podem já conferir. Só para erros que saem antes
+// de qualquer envio ao WhatsApp: quem chama trata o 400 como "nada foi enviado".
+func rejectInput(err error) error { return inputError{err} }
+
+type inputError struct{ err error }
+
+func (e inputError) Error() string   { return e.err.Error() }
+func (e inputError) Unwrap() []error { return []error{e.err, ErrInvalidSendInput} }
+
 // buildContactsMessage monta o cartão. Uma quebra de linha num campo acrescentaria
 // linhas ao vCard, então é recusada.
 func buildContactsMessage(data *ContactsStruct) (*waE2E.Message, error) {

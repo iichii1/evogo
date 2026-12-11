@@ -49,7 +49,7 @@ func pollVoteTarget(data *PollVoteStruct, ownID types.JID) (chat types.JID, send
 	switch {
 	case data.FromMe:
 		if ownID.IsEmpty() {
-			return chat, sender, errors.New("no active session found")
+			return chat, sender, ErrNoActiveSession
 		}
 		sender = ownID.ToNonAD()
 	case data.Participant != "":
@@ -110,7 +110,7 @@ func (s *sendService) SendPollVote(data *PollVoteStruct, instance *instance_mode
 		return nil, err
 	}
 	if client.Store.ID == nil {
-		return nil, errors.New("no active session found")
+		return nil, ErrNoActiveSession
 	}
 
 	chat, sender, err := pollVoteTarget(data, *client.Store.ID)

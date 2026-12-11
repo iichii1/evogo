@@ -378,7 +378,7 @@ func buildCarouselButton(btn CarouselButtonStruct) (string, string, error) {
 			url = btn.Id
 		}
 		if url == "" {
-			return "", "", errors.New("url button requires `url`")
+			return "", "", rejectInput(errors.New("url button requires `url`"))
 		}
 		name = "cta_url"
 		params = map[string]string{"display_text": btn.DisplayText, "url": url}
@@ -388,13 +388,13 @@ func buildCarouselButton(btn CarouselButtonStruct) (string, string, error) {
 			phone = btn.Id
 		}
 		if phone == "" {
-			return "", "", errors.New("call button requires `phoneNumber`")
+			return "", "", rejectInput(errors.New("call button requires `phoneNumber`"))
 		}
 		name = "cta_call"
 		params = map[string]string{"display_text": btn.DisplayText, "phone_number": phone}
 	case "COPY", "COPY_CODE", "CTA_COPY":
 		if btn.CopyCode == "" {
-			return "", "", errors.New("copy button requires `copyCode`")
+			return "", "", rejectInput(errors.New("copy button requires `copyCode`"))
 		}
 		name = "cta_copy"
 		params = map[string]string{"display_text": btn.DisplayText, "copy_code": btn.CopyCode}
@@ -402,7 +402,7 @@ func buildCarouselButton(btn CarouselButtonStruct) (string, string, error) {
 		name = "quick_reply"
 		params = map[string]string{"display_text": btn.DisplayText, "id": btn.Id}
 	default:
-		return "", "", fmt.Errorf("unsupported carousel button type %q (use REPLY, URL, CALL or COPY)", btn.Type)
+		return "", "", rejectInput(fmt.Errorf("unsupported carousel button type %q (use REPLY, URL, CALL or COPY)", btn.Type))
 	}
 
 	// Sem escapar & < > para que URLs com query string fiquem legíveis.
@@ -496,6 +496,14 @@ type MessageSendStruct struct {
 // ou parear por telefone, então não vale insistir.
 var ErrInstanceNotLoggedIn = errors.New("instance is not logged in: connect it and scan the QR code (or pair with a phone number) first")
 
+// ErrNoActiveSession e ErrClientDisconnected: a instância está sem cliente
+// conectado. Saem sempre antes do envio ao WhatsApp. Os textos são os de antes,
+// que as repetições dos envios conferem.
+var (
+	ErrNoActiveSession    = errors.New("no active session found")
+	ErrClientDisconnected = errors.New("client disconnected")
+)
+
 // isUnpaired informa se o cliente não tem um dispositivo pareado, caso em que
 // nenhuma mensagem pode ser enviada.
 func isUnpaired(client *whatsmeow.Client) bool {
@@ -518,7 +526,7 @@ func (s *sendService) ensureClientConnected(instanceId string) (*whatsmeow.Clien
 		err := s.whatsmeowService.StartInstance(instanceId)
 		if err != nil {
 			s.loggerWrapper.GetLogger(instanceId).LogError("[%s] Failed to start instance: %v", instanceId, err)
-			return nil, errors.New("no active session found")
+			return nil, ErrNoActiveSession
 		}
 
 		s.loggerWrapper.GetLogger(instanceId).LogInfo("[%s] Instance started, waiting 2 seconds...", instanceId)
@@ -538,13 +546,13 @@ func (s *sendService) ensureClientConnected(instanceId string) (*whatsmeow.Clien
 				instanceId,
 				client != nil,
 				client != nil && client.IsConnected())
-			return nil, errors.New("no active session found")
+			return nil, ErrNoActiveSession
 		}
 	} else if !client.IsConnected() {
 		s.loggerWrapper.GetLogger(instanceId).LogError("[%s] Existing client is disconnected - Connected status: %v",
 			instanceId,
 			client.IsConnected())
-		return nil, errors.New("client disconnected")
+		return nil, ErrClientDisconnected
 	}
 
 	s.loggerWrapper.GetLogger(instanceId).LogInfo("[%s] Client successfully validated - Connected: %v", instanceId, client.IsConnected())
@@ -611,7 +619,7 @@ func validateMessageFields(phone string, formatJid *bool, messageID *string, par
 			// If CreateJID fails, try with ParseJID as fallback
 			recipient, ok := utils.ParseJID(phone)
 			if !ok {
-				return types.NewJID("", types.DefaultUserServer), fmt.Errorf("could not parse phone: %s", phone)
+				return types.NewJID("", types.DefaultUserServer), rejectInput(fmt.Errorf("could not parse phone: %s", phone))
 			}
 			finalPhone = recipient.String()
 		} else {
@@ -624,18 +632,18 @@ func validateMessageFields(phone string, formatJid *bool, messageID *string, par
 
 	recipient, ok := utils.ParseJID(finalPhone)
 	if !ok {
-		return types.NewJID("", types.DefaultUserServer), errors.New("could not parse formatted phone")
+		return types.NewJID("", types.DefaultUserServer), rejectInput(errors.New("could not parse formatted phone"))
 	}
 
 	if messageID != nil {
 		if participant == nil {
-			return types.NewJID("", types.DefaultUserServer), errors.New("missing Participant in ContextInfo")
+			return types.NewJID("", types.DefaultUserServer), rejectInput(errors.New("missing Participant in ContextInfo"))
 		}
 	}
 
 	if participant != nil {
 		if messageID == nil {
-			return types.NewJID("", types.DefaultUserServer), errors.New("missing StanzaId in ContextInfo")
+			return types.NewJID("", types.DefaultUserServer), rejectInput(errors.New("missing StanzaId in ContextInfo"))
 		}
 	}
 
@@ -660,7 +668,7 @@ func (s *sendService) validateAndCheckUserExists(phone string, formatJid *bool, 
 	// Get the client to check if user exists on WhatsApp
 	client, err := s.ensureClientConnected(instance.Id)
 	if err != nil {
-		return types.NewJID("", types.DefaultUserServer), fmt.Errorf("failed to connect client: %v", err)
+		return types.NewJID("", types.DefaultUserServer), fmt.Errorf("failed to connect client: %w", err)
 	}
 
 	// Use CheckUser approach: formatJid=false by default
@@ -685,7 +693,7 @@ func (s *sendService) validateAndCheckUserExists(phone string, formatJid *bool, 
 	}
 
 	if !found {
-		return types.NewJID("", types.DefaultUserServer), fmt.Errorf("number %s is not registered on WhatsApp", phone)
+		return types.NewJID("", types.DefaultUserServer), rejectInput(fmt.Errorf("number %s is not registered on WhatsApp", phone))
 	}
 
 	s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Number %s verified as valid WhatsApp user, using remoteJID: %s", instance.Id, phone, remoteJID)
@@ -1115,7 +1123,7 @@ func (s *sendService) sendMediaFileWithRetry(data *MediaStruct, fileData []byte,
 		case "image":
 			if mimeType != "image/jpeg" && mimeType != "image/png" && mimeType != "image/webp" {
 				errMsg := fmt.Sprintf("Invalid file format: '%s'. Only 'image/jpeg', 'image/png' and 'image/webp' are accepted", mimeType)
-				return nil, errors.New(errMsg)
+				return nil, rejectInput(errors.New(errMsg))
 			}
 			if mimeType == "image/webp" {
 				mimeType = "image/jpeg"
@@ -1124,7 +1132,7 @@ func (s *sendService) sendMediaFileWithRetry(data *MediaStruct, fileData []byte,
 		case "video":
 			if mimeType != "video/mp4" {
 				errMsg := fmt.Sprintf("Invalid file format: '%s'. Only 'video/mp4' is accepted", mimeType)
-				return nil, errors.New(errMsg)
+				return nil, rejectInput(errors.New(errMsg))
 			}
 			uploadType = whatsmeow.MediaVideo
 		case "audio":
@@ -1151,7 +1159,7 @@ func (s *sendService) sendMediaFileWithRetry(data *MediaStruct, fileData []byte,
 		case "document":
 			uploadType = whatsmeow.MediaDocument
 		default:
-			return nil, errors.New("invalid media type")
+			return nil, rejectInput(errors.New("invalid media type"))
 		}
 
 		// Detectar se é newsletter para usar upload sem criptografia
@@ -1159,7 +1167,7 @@ func (s *sendService) sendMediaFileWithRetry(data *MediaStruct, fileData []byte,
 
 		// Validar se é documento em newsletter (não suportado)
 		if isNewsletter && data.Type == "document" {
-			return nil, errors.New("documentos não são suportados em canais do WhatsApp. Use imagem, vídeo, áudio ou enquete")
+			return nil, rejectInput(errors.New("documentos não são suportados em canais do WhatsApp. Use imagem, vídeo, áudio ou enquete"))
 		}
 
 		s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] SendMediaFile - Upload iniciado (Newsletter: %v)...", instance.Id, isNewsletter)
@@ -1304,7 +1312,7 @@ func (s *sendService) sendMediaFileWithRetry(data *MediaStruct, fileData []byte,
 
 			mediaType = "DocumentMessage"
 		default:
-			return nil, errors.New("invalid media type")
+			return nil, rejectInput(errors.New("invalid media type"))
 		}
 
 		message, err := s.SendMessage(instance, media, mediaType, &SendDataStruct{
@@ -1391,7 +1399,7 @@ func (s *sendService) sendMediaUrlWithRetry(data *MediaStruct, instance *instanc
 		case "image":
 			if mimeType != "image/jpeg" && mimeType != "image/png" && mimeType != "image/webp" {
 				errMsg := fmt.Sprintf("Invalid file format: '%s'. Only 'image/jpeg', 'image/png' and 'image/webp' are accepted", mimeType)
-				return nil, errors.New(errMsg)
+				return nil, rejectInput(errors.New(errMsg))
 			}
 			if mimeType == "image/webp" {
 				mimeType = "image/jpeg"
@@ -1401,7 +1409,7 @@ func (s *sendService) sendMediaUrlWithRetry(data *MediaStruct, instance *instanc
 		case "video", "ptv":
 			if mimeType != "video/mp4" {
 				errMsg := fmt.Sprintf("Invalid file format: '%s'. Only 'video/mp4' are accepted", mimeType)
-				return nil, errors.New(errMsg)
+				return nil, rejectInput(errors.New(errMsg))
 			}
 			uploadType = whatsmeow.MediaVideo
 		case "audio":
@@ -1427,7 +1435,7 @@ func (s *sendService) sendMediaUrlWithRetry(data *MediaStruct, instance *instanc
 		case "document":
 			uploadType = whatsmeow.MediaDocument
 		default:
-			return nil, errors.New("invalid media type")
+			return nil, rejectInput(errors.New("invalid media type"))
 		}
 
 		// Detectar se é newsletter para usar upload sem criptografia
@@ -1435,7 +1443,7 @@ func (s *sendService) sendMediaUrlWithRetry(data *MediaStruct, instance *instanc
 
 		// Validar se é documento em newsletter (não suportado)
 		if isNewsletter && data.Type == "document" {
-			return nil, errors.New("documentos não são suportados em canais do WhatsApp. Use imagem, vídeo, áudio ou enquete")
+			return nil, rejectInput(errors.New("documentos não são suportados em canais do WhatsApp. Use imagem, vídeo, áudio ou enquete"))
 		}
 
 		s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Iniciando upload para WhatsApp (Newsletter: %v)...", instance.Id, isNewsletter)
@@ -1584,7 +1592,7 @@ func (s *sendService) sendMediaUrlWithRetry(data *MediaStruct, instance *instanc
 
 			mediaType = "DocumentMessage"
 		default:
-			return nil, errors.New("invalid media type")
+			return nil, rejectInput(errors.New("invalid media type"))
 		}
 
 		messageStart := time.Now()
@@ -1722,7 +1730,7 @@ func (s *sendService) SendSticker(data *StickerStruct, instance *instance_model.
 			return nil, fmt.Errorf("failed to upload sticker: %v", err)
 		}
 	} else {
-		return nil, fmt.Errorf("invalid sticker URL")
+		return nil, rejectInput(fmt.Errorf("invalid sticker URL"))
 	}
 
 	msg := &waE2E.Message{StickerMessage: &waE2E.StickerMessage{
@@ -1897,16 +1905,16 @@ func buildButtonMessage(data *ButtonStruct, upload buttonMediaUpload) (*waE2E.Me
 
 	if hasReply {
 		if replyCount > 3 {
-			return nil, nil, errors.New("máximo de 3 botões do tipo 'reply' permitidos")
+			return nil, nil, rejectInput(errors.New("máximo de 3 botões do tipo 'reply' permitidos"))
 		}
 		if hasOtherTypes {
-			return nil, nil, errors.New("botões do tipo 'reply' não podem ser misturados com outros tipos")
+			return nil, nil, rejectInput(errors.New("botões do tipo 'reply' não podem ser misturados com outros tipos"))
 		}
 	}
 
 	if hasPix {
 		if len(data.Buttons) > 1 {
-			return nil, nil, errors.New("botão do tipo 'pix' não pode ser combinado com outros botões")
+			return nil, nil, rejectInput(errors.New("botão do tipo 'pix' não pode ser combinado com outros botões"))
 		}
 	}
 
@@ -2668,7 +2676,7 @@ func (s *sendService) SendMessage(instance *instance_model.Instance, msg *waE2E.
 	// O cliente pode ter sido parado/substituído desde a validação acima.
 	client := s.clientPointer.Get(instance.Id)
 	if client == nil || client.Store.ID == nil {
-		return nil, errors.New("no active session found")
+		return nil, ErrNoActiveSession
 	}
 
 	response, err := client.SendMessage(context.Background(), recipient, msg, sendExtra)
@@ -2809,7 +2817,7 @@ func (s *sendService) SendCarousel(data *CarouselStruct, instance *instance_mode
 	recipient, ok = utils.ParseJID(data.Number)
 	if !ok && formatJid {
 		s.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Error validating message fields", instance.Id)
-		return nil, errors.New("invalid phone number")
+		return nil, rejectInput(errors.New("invalid phone number"))
 	} else if !ok && !formatJid {
 		recipient = types.JID{
 			User:   data.Number,
@@ -3003,7 +3011,7 @@ func (s *sendService) SendStatusText(data *StatusTextStruct, instance *instance_
 	}
 
 	if data.Text == "" {
-		return nil, errors.New("text is required")
+		return nil, rejectInput(errors.New("text is required"))
 	}
 
 	msg, err := buildStatusTextMessage(data)
@@ -3058,10 +3066,10 @@ func (s *sendService) SendStatusMediaUrl(data *StatusMediaStruct, instance *inst
 	}
 
 	if data.Url == "" {
-		return nil, errors.New("url is required")
+		return nil, rejectInput(errors.New("url is required"))
 	}
 	if data.Type != "image" && data.Type != "video" {
-		return nil, errors.New("type must be 'image' or 'video'")
+		return nil, rejectInput(errors.New("type must be 'image' or 'video'"))
 	}
 
 	req, err := http.NewRequest("GET", data.Url, nil)
@@ -3096,7 +3104,7 @@ func (s *sendService) SendStatusMediaFile(data *StatusMediaStruct, fileData []by
 	}
 
 	if data.Type != "image" && data.Type != "video" {
-		return nil, errors.New("type must be 'image' or 'video'")
+		return nil, rejectInput(errors.New("type must be 'image' or 'video'"))
 	}
 
 	return s.sendStatusMedia(client, data, fileData, instance)
@@ -3110,7 +3118,7 @@ func (s *sendService) sendStatusMedia(client *whatsmeow.Client, data *StatusMedi
 	switch data.Type {
 	case "image":
 		if mimeType != "image/jpeg" && mimeType != "image/png" && mimeType != "image/webp" {
-			return nil, fmt.Errorf("invalid file format: '%s'. Only 'image/jpeg', 'image/png' and 'image/webp' are accepted", mimeType)
+			return nil, rejectInput(fmt.Errorf("invalid file format: '%s'. Only 'image/jpeg', 'image/png' and 'image/webp' are accepted", mimeType))
 		}
 		if mimeType == "image/webp" {
 			mimeType = "image/jpeg"
@@ -3118,11 +3126,11 @@ func (s *sendService) sendStatusMedia(client *whatsmeow.Client, data *StatusMedi
 		uploadType = whatsmeow.MediaImage
 	case "video":
 		if mimeType != "video/mp4" {
-			return nil, fmt.Errorf("invalid file format: '%s'. Only 'video/mp4' is accepted", mimeType)
+			return nil, rejectInput(fmt.Errorf("invalid file format: '%s'. Only 'video/mp4' is accepted", mimeType))
 		}
 		uploadType = whatsmeow.MediaVideo
 	default:
-		return nil, errors.New("invalid media type")
+		return nil, rejectInput(errors.New("invalid media type"))
 	}
 
 	uploaded, err := client.Upload(context.Background(), fileData, uploadType)

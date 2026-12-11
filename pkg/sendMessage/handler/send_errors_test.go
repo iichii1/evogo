@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	send_service "github.com/evolution-foundation/evolution-go/pkg/sendMessage/service"
 	"github.com/evolution-foundation/evolution-go/pkg/sendqueue"
 )
 
@@ -46,9 +47,40 @@ func TestRespondSendErrorRetryAfterIsAtLeastOneSecond(t *testing.T) {
 	}
 }
 
-// O que não é da fila segue como antes: 500 com o texto do erro.
+// Instância que não pode enviar agora: 409 com um código, e o texto de antes.
+// Antes era 500, que quem chama lê como "pode ter sido enviado".
+func TestRespondSendErrorTurnsAnInstanceThatCannotSendInto409(t *testing.T) {
+	cases := []struct {
+		err  error
+		code string
+	}{
+		{fmt.Errorf("failed to connect client: %w", send_service.ErrInstanceNotLoggedIn), "instance_not_logged_in"},
+		{send_service.ErrNoActiveSession, "instance_disconnected"},
+		{send_service.ErrClientDisconnected, "instance_disconnected"},
+	}
+	for _, c := range cases {
+		w := respond(c.err)
+		if w.Code != http.StatusConflict {
+			t.Errorf("%v: status %d, esperado 409", c.err, w.Code)
+			continue
+		}
+		if !strings.Contains(w.Body.String(), `"code":"`+c.code+`"`) || !strings.Contains(w.Body.String(), c.err.Error()) {
+			t.Errorf("%v: corpo = %s", c.err, w.Body)
+		}
+	}
+}
+
+func TestRespondSendErrorTurnsAnInvalidRequestInto400(t *testing.T) {
+	w := respond(fmt.Errorf("envio: %w", send_service.ErrInvalidSendInput))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status %d, esperado 400", w.Code)
+	}
+}
+
+// O resto segue como antes: 500 com o texto do erro (pode ter vindo depois do
+// envio ao WhatsApp).
 func TestRespondSendErrorKeepsTheOtherErrorsAs500(t *testing.T) {
-	w := respond(errors.New("instance is not logged in"))
+	w := respond(errors.New("message 3EB0 failed: context deadline exceeded"))
 
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("status %d, esperado 500", w.Code)
@@ -56,7 +88,7 @@ func TestRespondSendErrorKeepsTheOtherErrorsAs500(t *testing.T) {
 	if w.Header().Get("Retry-After") != "" {
 		t.Error("Retry-After só vale para a fila")
 	}
-	if !strings.Contains(w.Body.String(), "instance is not logged in") {
+	if !strings.Contains(w.Body.String(), "context deadline exceeded") {
 		t.Errorf("corpo = %s", w.Body)
 	}
 }

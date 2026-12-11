@@ -74,6 +74,8 @@ curl -X POST http://localhost:4000/instance/create \
 | 400 | Bad Request - Dados inválidos |
 | 401 | Unauthorized - API key inválida |
 | 404 | Not Found - Recurso não encontrado |
+| 409 | Conflict - A instância não pode atender agora (sem conta pareada ou desconectada) |
+| 429 | Too Many Requests - Fila de envio cheia; espere o cabeçalho `Retry-After` |
 | 500 | Internal Server Error - Erro no servidor |
 
 ## Estrutura da API
