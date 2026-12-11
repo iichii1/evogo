@@ -10424,6 +10424,11 @@ paths:
           description: Error on validation
           schema:
             $ref: '#/definitions/gin.H'
+        "409":
+          description: Instance not logged in or disconnected, nothing was sent (see
+            code)
+          schema:
+            $ref: '#/definitions/gin.H'
         "429":
           description: Send queue full or wait too long (see the Retry-After header)
           schema:
@@ -10474,6 +10479,11 @@ paths:
           description: Error on validation
           schema:
             $ref: '#/definitions/gin.H'
+        "409":
+          description: Instance not logged in or disconnected, nothing was sent (see
+            code)
+          schema:
+            $ref: '#/definitions/gin.H'
         "429":
           description: Send queue full or wait too long (see the Retry-After header)
           schema:
@@ -10506,6 +10516,11 @@ paths:
             $ref: '#/definitions/gin.H'
         "400":
           description: Error on validation
+          schema:
+            $ref: '#/definitions/gin.H'
+        "409":
+          description: Instance not logged in or disconnected, nothing was sent (see
+            code)
           schema:
             $ref: '#/definitions/gin.H'
         "429":
@@ -10613,6 +10628,11 @@ paths:
           description: Error on validation
           schema:
             $ref: '#/definitions/gin.H'
+        "409":
+          description: Instance not logged in or disconnected, nothing was sent (see
+            code)
+          schema:
+            $ref: '#/definitions/gin.H'
         "429":
           description: Send queue full or wait too long (see the Retry-After header)
           schema:
@@ -10654,6 +10674,11 @@ paths:
           description: Error on validation
           schema:
             $ref: '#/definitions/gin.H'
+        "409":
+          description: Instance not logged in or disconnected, nothing was sent (see
+            code)
+          schema:
+            $ref: '#/definitions/gin.H'
         "429":
           description: Send queue full or wait too long (see the Retry-After header)
           schema:
@@ -10686,6 +10711,11 @@ paths:
             $ref: '#/definitions/gin.H'
         "400":
           description: Error on validation
+          schema:
+            $ref: '#/definitions/gin.H'
+        "409":
+          description: Instance not logged in or disconnected, nothing was sent (see
+            code)
           schema:
             $ref: '#/definitions/gin.H'
         "429":
@@ -10722,6 +10752,11 @@ paths:
           description: Error on validation
           schema:
             $ref: '#/definitions/gin.H'
+        "409":
+          description: Instance not logged in or disconnected, nothing was sent (see
+            code)
+          schema:
+            $ref: '#/definitions/gin.H'
         "429":
           description: Send queue full or wait too long (see the Retry-After header)
           schema:
@@ -10754,6 +10789,11 @@ paths:
             $ref: '#/definitions/gin.H'
         "400":
           description: Error on validation
+          schema:
+            $ref: '#/definitions/gin.H'
+        "409":
+          description: Instance not logged in or disconnected, nothing was sent (see
+            code)
           schema:
             $ref: '#/definitions/gin.H'
         "429":
@@ -10789,6 +10829,11 @@ paths:
             $ref: '#/definitions/gin.H'
         "400":
           description: Error on validation
+          schema:
+            $ref: '#/definitions/gin.H'
+        "409":
+          description: Instance not logged in or disconnected, nothing was sent (see
+            code)
           schema:
             $ref: '#/definitions/gin.H'
         "429":
@@ -10877,6 +10922,11 @@ paths:
           description: Error on validation
           schema:
             $ref: '#/definitions/gin.H'
+        "409":
+          description: Instance not logged in or disconnected, nothing was sent (see
+            code)
+          schema:
+            $ref: '#/definitions/gin.H'
         "429":
           description: Send queue full or wait too long (see the Retry-After header)
           schema:
@@ -10910,6 +10960,11 @@ paths:
             $ref: '#/definitions/gin.H'
         "400":
           description: Error on validation
+          schema:
+            $ref: '#/definitions/gin.H'
+        "409":
+          description: Instance not logged in or disconnected, nothing was sent (see
+            code)
           schema:
             $ref: '#/definitions/gin.H'
         "429":
@@ -10946,6 +11001,11 @@ paths:
           description: Error on validation
           schema:
             $ref: '#/definitions/gin.H'
+        "409":
+          description: Instance not logged in or disconnected, nothing was sent (see
+            code)
+          schema:
+            $ref: '#/definitions/gin.H'
         "429":
           description: Send queue full or wait too long (see the Retry-After header)
           schema:
@@ -10978,6 +11038,11 @@ paths:
             $ref: '#/definitions/gin.H'
         "400":
           description: Error on validation
+          schema:
+            $ref: '#/definitions/gin.H'
+        "409":
+          description: Instance not logged in or disconnected, nothing was sent (see
+            code)
           schema:
             $ref: '#/definitions/gin.H'
         "429":

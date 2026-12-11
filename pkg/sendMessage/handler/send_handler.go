@@ -57,6 +57,7 @@ type sendHandler struct {
 // @Param message body send_service.TextStruct true "Message data"
 // @Success 200 {object} gin.H "success"
 // @Failure 400 {object} gin.H "Error on validation"
+// @Failure 409 {object} gin.H "Instance not logged in or disconnected, nothing was sent (see code)"
 // @Failure 429 {object} gin.H "Send queue full or wait too long (see the Retry-After header)"
 // @Failure 500 {object} gin.H "Internal server error"
 // @Router /send/text [post]
@@ -104,6 +105,7 @@ func (s *sendHandler) SendText(ctx *gin.Context) {
 // @Param message body send_service.LinkStruct true "Message data"
 // @Success 200 {object} gin.H "success"
 // @Failure 400 {object} gin.H "Error on validation"
+// @Failure 409 {object} gin.H "Instance not logged in or disconnected, nothing was sent (see code)"
 // @Failure 429 {object} gin.H "Send queue full or wait too long (see the Retry-After header)"
 // @Failure 500 {object} gin.H "Internal server error"
 // @Router /send/link [post]
@@ -151,6 +153,7 @@ func (s *sendHandler) SendLink(ctx *gin.Context) {
 // @Param message body send_service.MediaStruct true "Message data"
 // @Success 200 {object} gin.H "success"
 // @Failure 400 {object} gin.H "Error on validation"
+// @Failure 409 {object} gin.H "Instance not logged in or disconnected, nothing was sent (see code)"
 // @Failure 429 {object} gin.H "Send queue full or wait too long (see the Retry-After header)"
 // @Failure 500 {object} gin.H "Internal server error"
 // @Router /send/media [post]
@@ -331,6 +334,7 @@ func (s *sendHandler) SendMedia(ctx *gin.Context) {
 // @Param message body send_service.PollStruct true "Message data"
 // @Success 200 {object} gin.H "success"
 // @Failure 400 {object} gin.H "Error on validation"
+// @Failure 409 {object} gin.H "Instance not logged in or disconnected, nothing was sent (see code)"
 // @Failure 429 {object} gin.H "Send queue full or wait too long (see the Retry-After header)"
 // @Failure 500 {object} gin.H "Internal server error"
 // @Router /send/poll [post]
@@ -383,6 +387,7 @@ func (s *sendHandler) SendPoll(ctx *gin.Context) {
 // @Param message body send_service.StickerStruct true "Message data"
 // @Success 200 {object} gin.H "success"
 // @Failure 400 {object} gin.H "Error on validation"
+// @Failure 409 {object} gin.H "Instance not logged in or disconnected, nothing was sent (see code)"
 // @Failure 429 {object} gin.H "Send queue full or wait too long (see the Retry-After header)"
 // @Failure 500 {object} gin.H "Internal server error"
 // @Router /send/sticker [post]
@@ -430,6 +435,7 @@ func (s *sendHandler) SendSticker(ctx *gin.Context) {
 // @Param message body send_service.LocationStruct true "Message data"
 // @Success 200 {object} gin.H "success"
 // @Failure 400 {object} gin.H "Error on validation"
+// @Failure 409 {object} gin.H "Instance not logged in or disconnected, nothing was sent (see code)"
 // @Failure 429 {object} gin.H "Send queue full or wait too long (see the Retry-After header)"
 // @Failure 500 {object} gin.H "Internal server error"
 // @Router /send/location [post]
@@ -492,6 +498,7 @@ func (s *sendHandler) SendLocation(ctx *gin.Context) {
 // @Param message body send_service.ContactStruct true "Message data"
 // @Success 200 {object} gin.H "success"
 // @Failure 400 {object} gin.H "Error on validation"
+// @Failure 409 {object} gin.H "Instance not logged in or disconnected, nothing was sent (see code)"
 // @Failure 429 {object} gin.H "Send queue full or wait too long (see the Retry-After header)"
 // @Failure 500 {object} gin.H "Internal server error"
 // @Router /send/contact [post]
@@ -558,6 +565,7 @@ func (s *sendHandler) SendContact(ctx *gin.Context) {
 // @Param message body send_service.ButtonStruct true "Message data"
 // @Success 200 {object} gin.H "success"
 // @Failure 400 {object} gin.H "Error on validation"
+// @Failure 409 {object} gin.H "Instance not logged in or disconnected, nothing was sent (see code)"
 // @Failure 429 {object} gin.H "Send queue full or wait too long (see the Retry-After header)"
 // @Failure 500 {object} gin.H "Internal server error"
 // @Router /send/button [post]
@@ -621,6 +629,7 @@ func (s *sendHandler) SendButton(ctx *gin.Context) {
 // @Param message body send_service.ListStruct true "Message data"
 // @Success 200 {object} gin.H "success"
 // @Failure 400 {object} gin.H "Error on validation"
+// @Failure 409 {object} gin.H "Instance not logged in or disconnected, nothing was sent (see code)"
 // @Failure 429 {object} gin.H "Send queue full or wait too long (see the Retry-After header)"
 // @Failure 500 {object} gin.H "Internal server error"
 // @Router /send/list [post]
@@ -698,6 +707,7 @@ func (s *sendHandler) SendList(ctx *gin.Context) {
 // @Param message body send_service.CarouselStruct true "Message data"
 // @Success 200 {object} gin.H "success"
 // @Failure 400 {object} gin.H "Error on validation"
+// @Failure 409 {object} gin.H "Instance not logged in or disconnected, nothing was sent (see code)"
 // @Failure 429 {object} gin.H "Send queue full or wait too long (see the Retry-After header)"
 // @Failure 500 {object} gin.H "Internal server error"
 // @Router /send/carousel [post]
@@ -745,6 +755,7 @@ func (s *sendHandler) SendCarousel(ctx *gin.Context) {
 // @Param message body send_service.StatusTextStruct true "Status text data"
 // @Success 200 {object} gin.H "success"
 // @Failure 400 {object} gin.H "Error on validation"
+// @Failure 409 {object} gin.H "Instance not logged in or disconnected, nothing was sent (see code)"
 // @Failure 429 {object} gin.H "Send queue full or wait too long (see the Retry-After header)"
 // @Failure 500 {object} gin.H "Internal server error"
 // @Router /send/status/text [post]
@@ -791,6 +802,7 @@ func (s *sendHandler) SendStatusText(ctx *gin.Context) {
 // @Param id formData string false "Custom message ID"
 // @Success 200 {object} gin.H "success"
 // @Failure 400 {object} gin.H "Error on validation"
+// @Failure 409 {object} gin.H "Instance not logged in or disconnected, nothing was sent (see code)"
 // @Failure 429 {object} gin.H "Send queue full or wait too long (see the Retry-After header)"
 // @Failure 500 {object} gin.H "Internal server error"
 // @Router /send/status/media [post]
@@ -898,6 +910,7 @@ func NewSendHandler(
 // @Param message body send_service.PollVoteStruct true "Vote data"
 // @Success 200 {object} gin.H "success"
 // @Failure 400 {object} gin.H "Error on validation"
+// @Failure 409 {object} gin.H "Instance not logged in or disconnected, nothing was sent (see code)"
 // @Failure 429 {object} gin.H "Send queue full or wait too long (see the Retry-After header)"
 // @Failure 500 {object} gin.H "Internal server error"
 // @Router /send/pollVote [post]

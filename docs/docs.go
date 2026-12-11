@@ -3710,6 +3710,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/gin.H"
                         }
                     },
+                    "409": {
+                        "description": "Instance not logged in or disconnected, nothing was sent (see code)",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
                     "429": {
                         "description": "Send queue full or wait too long (see the Retry-After header)",
                         "schema": {
@@ -3762,6 +3768,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/gin.H"
                         }
                     },
+                    "409": {
+                        "description": "Instance not logged in or disconnected, nothing was sent (see code)",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
                     "429": {
                         "description": "Send queue full or wait too long (see the Retry-After header)",
                         "schema": {
@@ -3810,6 +3822,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Error on validation",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
+                    "409": {
+                        "description": "Instance not logged in or disconnected, nothing was sent (see code)",
                         "schema": {
                             "$ref": "#/definitions/gin.H"
                         }
@@ -3970,6 +3988,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/gin.H"
                         }
                     },
+                    "409": {
+                        "description": "Instance not logged in or disconnected, nothing was sent (see code)",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
                     "429": {
                         "description": "Send queue full or wait too long (see the Retry-After header)",
                         "schema": {
@@ -4018,6 +4042,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Error on validation",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
+                    "409": {
+                        "description": "Instance not logged in or disconnected, nothing was sent (see code)",
                         "schema": {
                             "$ref": "#/definitions/gin.H"
                         }
@@ -4074,6 +4104,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/gin.H"
                         }
                     },
+                    "409": {
+                        "description": "Instance not logged in or disconnected, nothing was sent (see code)",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
                     "429": {
                         "description": "Send queue full or wait too long (see the Retry-After header)",
                         "schema": {
@@ -4122,6 +4158,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Error on validation",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
+                    "409": {
+                        "description": "Instance not logged in or disconnected, nothing was sent (see code)",
                         "schema": {
                             "$ref": "#/definitions/gin.H"
                         }
@@ -4178,6 +4220,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/gin.H"
                         }
                     },
+                    "409": {
+                        "description": "Instance not logged in or disconnected, nothing was sent (see code)",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
                     "429": {
                         "description": "Send queue full or wait too long (see the Retry-After header)",
                         "schema": {
@@ -4226,6 +4274,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Error on validation",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
+                    "409": {
+                        "description": "Instance not logged in or disconnected, nothing was sent (see code)",
                         "schema": {
                             "$ref": "#/definitions/gin.H"
                         }
@@ -4357,6 +4411,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/gin.H"
                         }
                     },
+                    "409": {
+                        "description": "Instance not logged in or disconnected, nothing was sent (see code)",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
                     "429": {
                         "description": "Send queue full or wait too long (see the Retry-After header)",
                         "schema": {
@@ -4405,6 +4465,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Error on validation",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
+                    "409": {
+                        "description": "Instance not logged in or disconnected, nothing was sent (see code)",
                         "schema": {
                             "$ref": "#/definitions/gin.H"
                         }
@@ -4461,6 +4527,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/gin.H"
                         }
                     },
+                    "409": {
+                        "description": "Instance not logged in or disconnected, nothing was sent (see code)",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
                     "429": {
                         "description": "Send queue full or wait too long (see the Retry-After header)",
                         "schema": {
@@ -4509,6 +4581,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Error on validation",
+                        "schema": {
+                            "$ref": "#/definitions/gin.H"
+                        }
+                    },
+                    "409": {
+                        "description": "Instance not logged in or disconnected, nothing was sent (see code)",
                         "schema": {
                             "$ref": "#/definitions/gin.H"
                         }
