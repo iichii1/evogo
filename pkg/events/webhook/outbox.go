@@ -98,9 +98,10 @@ func (c OutboxConfig) withDefaults() OutboxConfig {
 	return c
 }
 
-// OutboxEvent é um webhook guardado até o destino responder 2xx. O corpo traz o
-// token da instância, como o resto do evento, e a URL pode trazer um segredo:
-// nenhum dos dois vai para o log.
+// OutboxEvent é um webhook guardado até o destino responder 2xx. O corpo é o
+// que vai ao destino, sem o token da instância, que só entra na assinatura, na
+// hora de cada tentativa (signature.go). A URL pode trazer um segredo e não vai
+// para o log.
 type OutboxEvent struct {
 	ID         int64     `gorm:"primaryKey;autoIncrement"`
 	InstanceID string    `gorm:"type:varchar(255);not null"`
@@ -169,6 +170,7 @@ type outboxLane struct {
 // Outbox entrega os webhooks guardando no banco o que ainda não foi entregue.
 type Outbox struct {
 	store  OutboxStore
+	tokens TokenSource // a chave da assinatura, lida a cada tentativa
 	cfg    OutboxConfig
 	logger *logger_wrapper.LoggerManager
 	client *http.Client
@@ -185,14 +187,17 @@ type Outbox struct {
 
 // NewOutbox cria a fila e retoma o que ficou guardado de uma execução anterior,
 // antes de qualquer evento novo, para a ordem de cada instância se manter.
-func NewOutbox(store OutboxStore, cfg OutboxConfig, loggerWrapper *logger_wrapper.LoggerManager) *Outbox {
-	return newOutbox(store, cfg, loggerWrapper, time.Now)
+// tokens dá o token atual de cada instância, a chave com que cada tentativa é
+// assinada.
+func NewOutbox(store OutboxStore, tokens TokenSource, cfg OutboxConfig, loggerWrapper *logger_wrapper.LoggerManager) *Outbox {
+	return newOutbox(store, tokens, cfg, loggerWrapper, time.Now)
 }
 
-func newOutbox(store OutboxStore, cfg OutboxConfig, loggerWrapper *logger_wrapper.LoggerManager, now func() time.Time) *Outbox {
+func newOutbox(store OutboxStore, tokens TokenSource, cfg OutboxConfig, loggerWrapper *logger_wrapper.LoggerManager, now func() time.Time) *Outbox {
 	ctx, cancel := context.WithCancel(context.Background())
 	o := &Outbox{
 		store:  store,
+		tokens: tokensOrMissing(tokens),
 		cfg:    cfg.withDefaults(),
 		logger: loggerWrapper,
 		client: &http.Client{},
@@ -361,6 +366,9 @@ const (
 	dropMaxBytes  dropReason = "max_bytes"
 	dropTransient dropReason = "transient"
 	dropRejected  dropReason = "rejected"
+	// dropInstanceGone: a instância foi apagada, e sem o token dela não há como
+	// assinar a entrega.
+	dropInstanceGone dropReason = "instance_gone"
 )
 
 type droppedEntry struct {
@@ -419,6 +427,8 @@ func (o *Outbox) discard(dropped []droppedEntry) {
 			metrics.WebhookDroppedTransient.Inc()
 		case dropRejected:
 			metrics.WebhookGivenUp.Inc()
+		case dropInstanceGone:
+			metrics.WebhookDroppedInstanceGone.Inc()
 		}
 		if perLane[d.key] == nil {
 			perLane[d.key] = make(map[dropReason]int)
@@ -428,8 +438,13 @@ func (o *Outbox) discard(dropped []droppedEntry) {
 	o.deleteRows(ids)
 	for key, reasons := range perLane {
 		for reason, n := range reasons {
-			// Presença descartada é rotina; a recusa já foi registrada com o motivo.
-			if reason == dropTransient || reason == dropRejected {
+			switch reason {
+			case dropTransient, dropRejected:
+				// Presença descartada é rotina; a recusa já foi registrada com o motivo.
+				continue
+			case dropInstanceGone:
+				// Vai para o log geral: o da instância apagada não seria mais lido.
+				logger.LogWarn("[WEBHOOK] %d webhook(s) of a deleted instance discarded without delivery - instance: %s, url: %s", n, key.instanceID, utils.RedactURL(key.url))
 				continue
 			}
 			o.logger.GetLogger(key.instanceID).LogError("[%s] %d webhook(s) discarded without delivery (%s) - url: %s", key.instanceID, n, reason, utils.RedactURL(key.url))
@@ -462,6 +477,20 @@ func (o *Outbox) head(l *outboxLane) *outboxEntry {
 	}
 	l.inflight = l.entries[0]
 	return l.inflight
+}
+
+// takeAll esvazia a fila, o evento em entrega inclusive, e devolve o que saiu.
+func (o *Outbox) takeAll(l *outboxLane, reason dropReason) []droppedEntry {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	dropped := make([]droppedEntry, 0, len(l.entries))
+	for _, entry := range l.entries {
+		dropped = append(dropped, droppedEntry{key: l.key, entry: entry, reason: reason})
+	}
+	l.entries = nil
+	l.bytes = 0
+	l.inflight = nil
+	return dropped
 }
 
 // pop tira da fila o evento que estava em entrega.
@@ -497,6 +526,26 @@ func (o *Outbox) run(l *outboxLane) {
 			continue
 		}
 
+		// A chave da assinatura é lida a cada tentativa: um token trocado vale já
+		// na seguinte, e uma instância apagada leva junto o que tinha na fila.
+		ctx, cancel := context.WithTimeout(o.ctx, storeTimeout)
+		token, err := o.tokens(ctx, instanceID)
+		cancel()
+		if errors.Is(err, ErrInstanceGone) {
+			o.discard(o.takeAll(l, dropInstanceGone))
+			continue
+		}
+		if err != nil {
+			if o.ctx.Err() != nil {
+				return
+			}
+			log.LogWarn("[%s] could not read the signing key of the instance, the webhook waits - error: %v", instanceID, err)
+			if !o.sleep(o.cfg.MaxBackoff) {
+				return
+			}
+			continue
+		}
+
 		body := entry.payload
 		if body == nil {
 			ctx, cancel := context.WithTimeout(o.ctx, storeTimeout)
@@ -519,7 +568,7 @@ func (o *Outbox) run(l *outboxLane) {
 			body = loaded
 		}
 
-		status, retryAfter, err := o.deliver(l.key.url, body)
+		status, retryAfter, err := o.deliver(l.key.url, token, body)
 		if err == nil {
 			o.pop(l, entry)
 			metrics.WebhookDelivered.Inc()
@@ -614,9 +663,9 @@ func (o *Outbox) sleep(d time.Duration) bool {
 	}
 }
 
-// deliver faz uma tentativa. Devolve o status HTTP (0 se não houve resposta) e
-// o Retry-After do destino, se veio.
-func (o *Outbox) deliver(url string, body []byte) (int, time.Duration, error) {
+// deliver faz uma tentativa, assinada com a hora dela. Devolve o status HTTP (0
+// se não houve resposta) e o Retry-After do destino, se veio.
+func (o *Outbox) deliver(url, token string, body []byte) (int, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(o.ctx, o.cfg.RequestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
@@ -624,6 +673,7 @@ func (o *Outbox) deliver(url string, body []byte) (int, time.Duration, error) {
 		return 0, 0, fmt.Errorf("%w: %v", errBadWebhookURL, redactErrorURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
+	sign(req, token, o.now(), body)
 
 	resp, err := o.client.Do(req)
 	if err != nil {

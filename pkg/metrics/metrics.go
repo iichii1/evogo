@@ -50,12 +50,14 @@ var (
 	WebhookGivenUp Counter
 	// WebhookDropped* contam os webhooks tirados do acúmulo sem entrega, por
 	// motivo: passaram da idade máxima, a instância passou do limite de eventos
-	// ou de bytes guardados, ou eram de presença e já não valiam (presença não é
-	// guardada nem repetida).
-	WebhookDroppedMaxAge    Counter
-	WebhookDroppedMaxEvents Counter
-	WebhookDroppedMaxBytes  Counter
-	WebhookDroppedTransient Counter
+	// ou de bytes guardados, eram de presença e já não valiam (presença não é
+	// guardada nem repetida), ou a instância foi apagada e não há mais o token
+	// que assina a entrega.
+	WebhookDroppedMaxAge       Counter
+	WebhookDroppedMaxEvents    Counter
+	WebhookDroppedMaxBytes     Counter
+	WebhookDroppedTransient    Counter
+	WebhookDroppedInstanceGone Counter
 	// WebhookPersistFailures conta os webhooks que não puderam ser gravados no
 	// banco e ficaram só na memória (uma reinicialização os perde).
 	WebhookPersistFailures Counter
@@ -161,6 +163,7 @@ func Process() []Metric {
 				dropped("max_events", &WebhookDroppedMaxEvents),
 				dropped("max_bytes", &WebhookDroppedMaxBytes),
 				dropped("transient", &WebhookDroppedTransient),
+				dropped("instance_gone", &WebhookDroppedInstanceGone),
 			},
 		},
 		counter("evogo_webhook_persist_failures_total", "Webhooks que não puderam ser gravados no banco e ficaram só na memória.", &WebhookPersistFailures),

@@ -570,6 +570,8 @@ A instância deve ter o evento `BUTTON_CLICK` ou `MESSAGE` habilitado na configu
 }
 ```
 
+> No webhook o corpo vem sem `instanceToken`: cada entrega é assinada com o token, nos cabeçalhos `X-Evogo-Timestamp` e `X-Evogo-Signature` (veja [Sistema de Eventos](../recursos-avancados/events-system.md#assinatura)). RabbitMQ, NATS e WebSocket continuam com o campo, como nos exemplos.
+
 ### Campos do Evento
 
 | Campo | Tipo | Descrição |

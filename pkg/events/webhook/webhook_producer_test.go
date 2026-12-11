@@ -1,6 +1,7 @@
 package webhook_producer
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,11 +26,17 @@ func snapshot() counters {
 	}
 }
 
+// testToken é o token de qualquer instância nos testes (testTokens).
+const testToken = "token-da-instancia-de-teste"
+
+func testTokens(context.Context, string) (string, error) { return testToken, nil }
+
+// newProducer monta o produtor sem a fila (a entrega só em memória).
 func newProducer(t *testing.T) (*webhookProducer, string) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{LogDirectory: dir}
-	return &webhookProducer{loggerWrapper: logger_wrapper.NewLoggerManager(cfg)}, dir
+	return &webhookProducer{loggerWrapper: logger_wrapper.NewLoggerManager(cfg), tokens: testTokens, now: time.Now}, dir
 }
 
 func readLog(t *testing.T, dir, instance string) string {

@@ -2,6 +2,7 @@ package webhook_producer
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +10,8 @@ import (
 	neturl "net/url"
 	"strings"
 	"time"
+
+	"github.com/gomessguii/logger"
 
 	producer_interfaces "github.com/evolution-foundation/evolution-go/pkg/events/interfaces"
 	logger_wrapper "github.com/evolution-foundation/evolution-go/pkg/logger"
@@ -22,17 +25,26 @@ type webhookProducer struct {
 	// outbox guarda no banco o que não foi entregue. nil: entrega só em
 	// memória, com cinco tentativas, como antes (WEBHOOK_OUTBOX_ENABLED=false).
 	outbox *Outbox
+	// tokens e now assinam cada tentativa da entrega só em memória; a fila
+	// assina as dela.
+	tokens TokenSource
+	now    func() time.Time
 }
 
+// NewWebhookProducer cria o produtor do webhook. tokens dá o token atual de cada
+// instância, a chave da assinatura de cada entrega (signature.go).
 func NewWebhookProducer(
 	url string,
 	loggerWrapper *logger_wrapper.LoggerManager,
 	outbox *Outbox,
+	tokens TokenSource,
 ) producer_interfaces.Producer {
 	return &webhookProducer{
 		url:           url,
 		loggerWrapper: loggerWrapper,
 		outbox:        outbox,
+		tokens:        tokensOrMissing(tokens),
+		now:           time.Now,
 	}
 }
 
@@ -60,6 +72,10 @@ func (p *webhookProducer) Produce(
 	}
 	transient := transientEvents[strings.ToLower(splitQueue[len(splitQueue)-1])]
 
+	// O token da instância não vai no corpo nem fica guardado na fila: ele só
+	// assina cada tentativa.
+	payload = withoutInstanceToken(payload)
+
 	for _, url := range []string{p.url, webhookUrl} {
 		if url == "" {
 			continue
@@ -76,7 +92,22 @@ func (p *webhookProducer) Produce(
 
 func (p *webhookProducer) sendWebhookWithRetry(url string, body []byte, maxRetries int, retryInterval time.Duration, userID string) {
 	for i := 0; i < maxRetries; i++ {
-		err, responseBody, statusCode := p.sendWebhook(url, body, userID)
+		// Como na fila, o token é lido a cada tentativa.
+		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+		token, err := p.tokens(ctx, userID)
+		cancel()
+		if errors.Is(err, ErrInstanceGone) {
+			metrics.WebhookDroppedInstanceGone.Inc()
+			logger.LogWarn("[WEBHOOK] webhook of a deleted instance discarded without delivery - instance: %s, url: %s", userID, utils.RedactURL(url))
+			return
+		}
+		var responseBody []byte
+		var statusCode int
+		if err != nil {
+			err = fmt.Errorf("could not read the signing key of the instance: %w", err)
+		} else {
+			err, responseBody, statusCode = p.sendWebhook(url, token, body)
+		}
 		if err == nil {
 			metrics.WebhookDelivered.Inc()
 			p.loggerWrapper.GetLogger(userID).LogInfo("[%s] webhook sent successfully - url: %s, status: %d, response: %s", userID, utils.RedactURL(url), statusCode, string(responseBody))
@@ -91,13 +122,14 @@ func (p *webhookProducer) sendWebhookWithRetry(url string, body []byte, maxRetri
 	p.loggerWrapper.GetLogger(userID).LogError("[%s] webhook failed after maximum retries - url: %s", userID, utils.RedactURL(url))
 }
 
-func (p *webhookProducer) sendWebhook(url string, body []byte, userID string) (error, []byte, int) {
+func (p *webhookProducer) sendWebhook(url, token string, body []byte) (error, []byte, int) {
 	req, err := http.NewRequest("POST", url, bytes.NewBuffer(body))
 	if err != nil {
 		return err, nil, 0
 	}
 
 	req.Header.Set("Content-Type", "application/json")
+	sign(req, token, p.now(), body)
 
 	client := &http.Client{}
 	resp, err := client.Do(req)

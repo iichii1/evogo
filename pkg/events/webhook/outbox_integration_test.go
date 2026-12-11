@@ -62,7 +62,7 @@ func TestWebhookOutboxInPostgresSurvivesAnOutageAndARestart(t *testing.T) {
 	logs := logger_wrapper.NewLoggerManager(&config.Config{LogDirectory: t.TempDir()})
 
 	sent := events("pg", 4)
-	first := NewOutbox(store, cfg, logs)
+	first := NewOutbox(store, testTokens, cfg, logs)
 	for _, body := range sent[:3] {
 		first.Enqueue("i1", hook.URL+"/hook?token=segredo", []byte(body), false)
 	}
@@ -81,7 +81,7 @@ func TestWebhookOutboxInPostgresSurvivesAnOutageAndARestart(t *testing.T) {
 	}
 
 	hook.up.Store(true)
-	second := NewOutbox(store, cfg, logs)
+	second := NewOutbox(store, testTokens, cfg, logs)
 	t.Cleanup(second.Close)
 	second.Enqueue("i1", hook.URL+"/hook?token=segredo", []byte(sent[3]), false)
 
@@ -98,7 +98,7 @@ func TestWebhookOutboxInPostgresDeletesWhatItDiscards(t *testing.T) {
 	hook := newFakeWebhook(t)
 	cfg := testOutboxConfig()
 	cfg.MaxEvents = 2
-	o := NewOutbox(NewGormOutboxStore(db), cfg, logger_wrapper.NewLoggerManager(&config.Config{LogDirectory: t.TempDir()}))
+	o := NewOutbox(NewGormOutboxStore(db), testTokens, cfg, logger_wrapper.NewLoggerManager(&config.Config{LogDirectory: t.TempDir()}))
 	t.Cleanup(o.Close)
 
 	sent := events("lim", 4)

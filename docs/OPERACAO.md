@@ -55,7 +55,7 @@ curl -H "apikey: $GLOBAL_API_KEY" http://localhost:4000/metrics
 | `evogo_webhook_delivered_total` | counter | Webhooks entregues (2xx) |
 | `evogo_webhook_attempt_failures_total` | counter | Tentativas de webhook que falharam (o evento continua na fila e é tentado de novo) |
 | `evogo_webhook_given_up_total` | counter | Webhooks recusados pelo receptor (4xx) e descartados depois de 3 tentativas; com `WEBHOOK_OUTBOX_ENABLED=false`, os descartados depois das 5 tentativas |
-| `evogo_webhook_dropped_total{reason}` | counter | Webhooks tirados da fila sem entrega, por motivo: `max_age`, `max_events` e `max_bytes` (os limites da fila) e `transient` (presença que não saiu na hora) |
+| `evogo_webhook_dropped_total{reason}` | counter | Webhooks tirados da fila sem entrega, por motivo: `max_age`, `max_events` e `max_bytes` (os limites da fila), `transient` (presença que não saiu na hora) e `instance_gone` (a instância foi apagada) |
 | `evogo_webhook_persist_failures_total` | counter | Webhooks que o banco não gravou e ficaram só na memória |
 | `evogo_webhook_pending` | gauge | Webhooks guardados esperando entrega |
 | `evogo_webhook_pending_bytes` | gauge | Tamanho dos corpos guardados |
@@ -130,6 +130,23 @@ Como funciona:
 - Se o banco não grava, o evento segue só na memória (`evogo_webhook_persist_failures_total` e um aviso no log a cada minuto) e se perde se o servidor reiniciar.
 - Até 128 corpos por fila ficam na memória; numa fila maior, os outros são lidos do banco na vez de cada um.
 - **Disco no pior caso:** `WEBHOOK_OUTBOX_MAX_MB` por fila. Com o padrão e N instâncias com o receptor fora do ar, até N × 256 MB na tabela (o dobro se houver também `WEBHOOK_URL` global fora do ar). Ajuste o limite ao disco do servidor.
+
+### Assinatura do webhook
+
+O corpo do webhook não leva mais o token da instância (`instanceToken`); o resto do JSON é o mesmo, com `instanceId` e `instanceName`. Cada tentativa de entrega (a primeira e cada repetição, também as que saem da fila depois de uma queda) é assinada na hora do envio:
+
+| Cabeçalho | Valor |
+|---|---|
+| `X-Evogo-Timestamp` | Os segundos Unix do envio, em decimal |
+| `X-Evogo-Signature` | `v1=` e o HMAC-SHA256, em hexadecimal minúsculo, de `<timestamp>.<corpo>`, com o token da instância (os bytes UTF-8) como chave |
+
+- A mensagem assinada usa o corpo bruto, byte a byte, como chegou: confira a assinatura antes de interpretar o JSON.
+- O token é lido do banco a cada tentativa: depois de trocar o token de uma instância, a tentativa seguinte já sai assinada com o novo. A fila guarda o corpo sem o token, e nem o token nem a assinatura vão para o log.
+- Instância apagada: o que ela tinha na fila sai sem entrega (`reason="instance_gone"`). Se o banco não responde, o evento espera; nunca sai sem assinatura.
+- O receptor deve recusar um timestamp velho (o Whatsflow aceita até 5 minutos de diferença): o relógio do servidor precisa estar certo. Assinatura inválida deve receber 401, que a fila trata como recusa (3 tentativas e descarte).
+- RabbitMQ, NATS e WebSocket não mudam: o corpo deles continua com `instanceToken`.
+- **Compatibilidade:** um receptor que conferia o `instanceToken` do corpo passa a recusar os eventos. Atualize o receptor antes da EvoGo, ou junto (o Whatsflow já confere a assinatura).
+- Vetor de teste: token `test-token`, timestamp `1700000000` e corpo `{"a":1}` (7 bytes) dão `v1=a9777196feb3bbf3a7f19f19b4dadb894610fe5dd00e410ff5aa66b1ff42d3d6`.
 
 ## Logs
 

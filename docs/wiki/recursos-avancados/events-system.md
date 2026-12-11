@@ -132,7 +132,36 @@ Quando um evento ocorre no WhatsApp:
 POST /webhook HTTP/1.1
 Host: meu-servidor.com
 Content-Type: application/json
+X-Evogo-Timestamp: 1700000000
+X-Evogo-Signature: v1=a9777196feb3bbf3a7f19f19b4dadb894610fe5dd00e410ff5aa66b1ff42d3d6
 ```
+
+### Assinatura
+
+O corpo do webhook não traz o token da instância (`instanceToken`). Cada tentativa é assinada na hora do envio: `X-Evogo-Timestamp` traz os segundos Unix do envio, e `X-Evogo-Signature` traz `v1=` e o HMAC-SHA256, em hexadecimal minúsculo, de `<timestamp>.<corpo bruto>`, com o token da instância como chave. Confira a assinatura com o corpo bruto, antes de interpretar o JSON, recuse um timestamp com mais de alguns minutos de diferença e responda 401 se não conferir. Detalhes em [OPERACAO.md](../../OPERACAO.md#assinatura-do-webhook).
+
+```javascript
+const crypto = require('crypto');
+
+// express.raw: a assinatura vale para os bytes recebidos, não para o JSON reserializado.
+app.post('/webhook', express.raw({ type: 'application/json' }), (req, res) => {
+    const timestamp = req.get('X-Evogo-Timestamp') || '';
+    const signature = req.get('X-Evogo-Signature') || '';
+    const token = tokenDaInstancia(req); // o token que você guardou para a instância desta URL
+    const expected = 'v1=' + crypto.createHmac('sha256', token)
+        .update(`${timestamp}.`).update(req.body).digest('hex');
+    const fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300;
+    if (!fresh || signature.length !== expected.length ||
+        !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
+        return res.sendStatus(401);
+    }
+    const event = JSON.parse(req.body);
+    // ... processa o evento
+    res.sendStatus(200);
+});
+```
+
+RabbitMQ, NATS e WebSocket não são assinados e continuam com `instanceToken` no corpo.
 
 **Body**:
 ```json

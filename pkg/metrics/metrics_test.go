@@ -147,6 +147,7 @@ func TestProcessExposesTheWebhookOutbox(t *testing.T) {
 		`evogo_webhook_dropped_total{reason="max_events"} `,
 		`evogo_webhook_dropped_total{reason="max_bytes"} `,
 		`evogo_webhook_dropped_total{reason="transient"} `,
+		`evogo_webhook_dropped_total{reason="instance_gone"} `,
 		"# TYPE evogo_webhook_persist_failures_total counter",
 	} {
 		if !strings.Contains(got, want) {

@@ -25,6 +25,7 @@ type memoryStore struct {
 	mu         sync.Mutex
 	nextID     int64
 	rows       map[int64]OutboxEvent
+	inserted   []string // todo corpo já gravado, na ordem, também os que já saíram
 	failInsert atomic.Bool
 }
 
@@ -41,6 +42,7 @@ func (s *memoryStore) Insert(_ context.Context, event *OutboxEvent) error {
 	row := *event
 	row.Payload = append([]byte(nil), event.Payload...)
 	s.rows[row.ID] = row
+	s.inserted = append(s.inserted, string(row.Payload))
 	return nil
 }
 
@@ -146,8 +148,13 @@ func newTestOutbox(t *testing.T, store OutboxStore, cfg OutboxConfig) (*Outbox, 
 
 func newTestOutboxWithClock(t *testing.T, store OutboxStore, cfg OutboxConfig, now func() time.Time) (*Outbox, string) {
 	t.Helper()
+	return newTestOutboxWith(t, store, testTokens, cfg, now)
+}
+
+func newTestOutboxWith(t *testing.T, store OutboxStore, tokens TokenSource, cfg OutboxConfig, now func() time.Time) (*Outbox, string) {
+	t.Helper()
 	dir := t.TempDir()
-	o := newOutbox(store, cfg, logger_wrapper.NewLoggerManager(&config.Config{LogDirectory: dir}), now)
+	o := newOutbox(store, tokens, cfg, logger_wrapper.NewLoggerManager(&config.Config{LogDirectory: dir}), now)
 	t.Cleanup(o.Close)
 	return o, dir
 }
@@ -540,7 +547,7 @@ func TestProduceSendsEachEventThroughTheOutbox(t *testing.T) {
 	hook := newFakeWebhook(t)
 	store := newMemoryStore()
 	o, _ := newTestOutbox(t, store, testOutboxConfig())
-	p := NewWebhookProducer("", nil, o)
+	p := NewWebhookProducer("", nil, o, testTokens)
 
 	if err := p.Produce("i1.message", []byte(`{"n":"msg"}`), hook.URL, "i1"); err != nil {
 		t.Fatal(err)

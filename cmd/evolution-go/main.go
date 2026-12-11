@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"github.com/evolution-foundation/evolution-go/pkg/runtimestate"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gomessguii/logger"
+	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	"go.mau.fi/whatsmeow"
 	"gorm.io/gorm"
@@ -132,8 +134,11 @@ func setupRouter(db *gorm.DB, authDB *sql.DB, sqliteDB *sql.DB, config *config.C
 		)
 	}
 
-	webhookOutbox := newWebhookOutbox(config, db, loggerWrapper)
-	webhookProducer := webhook_producer.NewWebhookProducer(config.WebhookUrl, loggerWrapper, webhookOutbox)
+	instanceRepository := instance_repository.NewInstanceRepository(db)
+
+	webhookTokens := instanceWebhookTokens(instanceRepository)
+	webhookOutbox := newWebhookOutbox(config, db, webhookTokens, loggerWrapper)
+	webhookProducer := webhook_producer.NewWebhookProducer(config.WebhookUrl, loggerWrapper, webhookOutbox, webhookTokens)
 	websocketProducer := websocket_producer.NewWebsocketProducer(loggerWrapper)
 
 	// Cria filas globais se o RabbitMQ global estiver habilitado
@@ -162,7 +167,6 @@ func setupRouter(db *gorm.DB, authDB *sql.DB, sqliteDB *sql.DB, config *config.C
 		}
 	}
 
-	instanceRepository := instance_repository.NewInstanceRepository(db)
 	messageRepository := message_repository.NewMessageRepository(db)
 	labelRepository := label_repository.NewLabelRepository(db)
 
@@ -272,18 +276,37 @@ func setupRouter(db *gorm.DB, authDB *sql.DB, sqliteDB *sql.DB, config *config.C
 // newWebhookOutbox cria a fila do webhook, que guarda no banco o que o destino
 // ainda não recebeu, ou devolve nil com WEBHOOK_OUTBOX_ENABLED=false (entrega só
 // em memória, com cinco tentativas, como antes).
-func newWebhookOutbox(cfg *config.Config, db *gorm.DB, loggerWrapper *logger_wrapper.LoggerManager) *webhook_producer.Outbox {
+func newWebhookOutbox(cfg *config.Config, db *gorm.DB, tokens webhook_producer.TokenSource, loggerWrapper *logger_wrapper.LoggerManager) *webhook_producer.Outbox {
 	if !cfg.WebhookOutboxEnabled {
 		logger.LogWarn("Webhook outbox disabled (WEBHOOK_OUTBOX_ENABLED=false): undelivered webhooks are kept only in memory")
 		return nil
 	}
-	outbox := webhook_producer.NewOutbox(webhook_producer.NewGormOutboxStore(db), webhook_producer.OutboxConfig{
+	outbox := webhook_producer.NewOutbox(webhook_producer.NewGormOutboxStore(db), tokens, webhook_producer.OutboxConfig{
 		MaxAge:    cfg.WebhookOutboxMaxAge,
 		MaxEvents: cfg.WebhookOutboxMaxEvents,
 		MaxBytes:  cfg.WebhookOutboxMaxBytes,
 	}, loggerWrapper)
 	metrics.SetWebhookOutbox(outbox.Stats)
 	return outbox
+}
+
+// instanceWebhookTokens lê do banco, a cada tentativa de entrega, o token atual
+// da instância, a chave com que o webhook é assinado. Uma instância que não
+// existe mais (ou um ID que nem é de instância) leva ao descarte do evento.
+func instanceWebhookTokens(instances instance_repository.InstanceRepository) webhook_producer.TokenSource {
+	return func(_ context.Context, instanceID string) (string, error) {
+		if _, err := uuid.Parse(instanceID); err != nil {
+			return "", webhook_producer.ErrInstanceGone
+		}
+		instance, err := instances.GetInstanceByID(instanceID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", webhook_producer.ErrInstanceGone
+		}
+		if err != nil {
+			return "", err
+		}
+		return instance.Token, nil
+	}
 }
 
 // serverDependencies liga o health check e as métricas aos bancos e aos clientes
