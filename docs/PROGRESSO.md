@@ -44,10 +44,12 @@ Os testes de integração têm a tag `integration` (por exemplo `pkg/whatsmeow/s
 - `pkg/runtimestate`: `Map` genérico com trava por chave e `Session` com sinal de parada idempotente. Substitui os mapas soltos e o canal `killChannel`.
 - `pkg/whatsmeow/service/whatsmeow.go`: arquivo central. Contém o container `sqlstore` compartilhado, a versão do WhatsApp Web aplicada no handshake, o ciclo de vida das instâncias (`StartClient`, `StopClient`, `ReconnectClient`, backoff) e o roteamento de eventos.
 - `pkg/whatsmeow/service/event_groups.go`: `globalEventGroup`, a única tabela de evento para grupo de eventos (webhook, AMQP e NATS).
+- `pkg/whatsmeow/service/event_dispatch.go`: `DispatchWebhook` leva os eventos de cada instância a `CallWebhook` um de cada vez, na ordem (fase 18).
+- `pkg/events/webhook/outbox.go` e `outbox_store.go`: a fila durável do webhook, uma por instância e URL, na tabela `webhook_outbox`. `signature.go` assina cada tentativa (fase 18).
 
 ## O que foi feito
 
-As fases 1 a 16 estão na `main` local. As fases 8 a 10 (2026-11-05) foram validadas com `go build`, `go vet` e `go test -race` em Linux, na máquina local, e entraram na `main` por fast-forward, a partir das branches empilhadas `feat/fase8-operacao-e-seguranca`, `feat/fase9-pedidos-do-upstream` e `feat/fase10-fila-de-envio`. Os branches `fix/fase*`, `feat/fase5-features`, `chore/fase7-ci-e-docs` e `feat/fase8…10` continuam no GitHub e podem ser apagados.
+As fases 1 a 18 estão na `main` do fork, local e no GitHub. As fases 8 a 10 (2026-11-05) foram validadas com `go build`, `go vet` e `go test -race` em Linux, na máquina local, e entraram na `main` por fast-forward, a partir das branches empilhadas `feat/fase8-operacao-e-seguranca`, `feat/fase9-pedidos-do-upstream` e `feat/fase10-fila-de-envio`. Os branches `fix/fase*`, `feat/fase5-features`, `chore/fase7-ci-e-docs` e `feat/fase8…10` continuam no GitHub e podem ser apagados.
 
 ### Fases 1 a 5 (PRs #1 a #5 no fork, mergeados)
 
@@ -200,6 +202,26 @@ O campo opcional `openInWhatsApp` de `POST /send/button` pede ao WhatsApp para a
 
 O Pix com chave estática agora envia `InteractiveMessage` no nível principal e anuncia `native_flow_name="payment_info"` no nó `biz`. Os parâmetros do botão transportam a chave, o tipo e o nome do titular. A regressão falhou antes e passou depois. Build, vet e a suíte Go com detector de corridas passaram em Linux. Um envio local com chave fictícia teve recibo correspondente e foi identificado como Pix no Whatsflow do destinatário. [Registro do ensaio](ensaio-botoes-20261123.md#botão-pix) · [Referência do formato](https://github.com/marcosenz0/chatwoot-whatsmeow/pull/13/files).
 
+### Fase 18: webhook durável e assinado, achados da seção E (2026-12-10 e 2026-12-11)
+
+Pedida pela análise do sistema aprovada em 2026-12-10. Branch `feat/fase18-webhook-duravel`, na `main` por fast-forward. **Nada disto está na imagem em uso (`0.7.2-wf.4`):** tudo só vale com uma imagem nova, e construir e trocar a imagem é decisão do proprietário.
+
+| Commit | O que mudou |
+|---|---|
+| `1db5aff` | Os eventos de cada instância saem na ordem em que o WhatsApp os produziu. Antes cada evento ia numa goroutine própria, e um recibo podia chegar antes da mensagem. Uma instância não espera pela outra. |
+| `9778f00` | Fila durável do webhook: a tabela `webhook_outbox`, no PostgreSQL da própria EvoGo, sem dependência nova. O evento é gravado antes da primeira tentativa e só sai de lá com uma resposta 2xx. Uma fila por instância e URL mantém a ordem sem atrasar as outras instâncias, e o que ficou pendente é retomado na inicialização. Limites por fila: 72 h, 50.000 eventos e 256 MB. Presença não é guardada. Métricas `evogo_webhook_*` no `/metrics`. Antes eram cinco tentativas, com 30 s entre elas, e depois o descarte. |
+| `b291ac8` | Documentação da fila em [OPERACAO.md](OPERACAO.md#fila-do-webhook). |
+| `0f34d7b` | S2: cada tentativa sai assinada (`X-Evogo-Timestamp` e `X-Evogo-Signature: v1=<HMAC-SHA256>`, com o token da instância como chave), e o corpo deixa de levar o `instanceToken`. A fila guarda o corpo sem o token, que é lido do banco a cada tentativa. [Contrato](OPERACAO.md#assinatura-do-webhook). |
+| `523da39` | O evento `SendStatus` (status publicado pela API) chega a quem assina `SEND_MESSAGE`. Antes nunca saía da EvoGo, nem com `ALL`. |
+| `8653f28` | `/instance/disconnect` mantém os eventos assinados. Antes, com a conta logada, o connect seguinte sem `subscribe` voltava assinando só `MESSAGE`. |
+| `c5ffdf5`, `8ae5c0e` | `/send/*` responde 409 para a instância sem conta pareada ou desconectada, e 400 para o pedido recusado antes do envio (número fora do WhatsApp, botões, mídia). O resto continua 500. Swagger e wiki atualizados. |
+
+**A imagem nova da EvoGo exige o Whatsflow com o S2** (commit `118f9750` da branch `whatsflow/webhook-assinado-20261210-01`, no repositório do Whatsflow). Atualize o Whatsflow antes da EvoGo, ou junto. O Whatsflow confere a assinatura numa janela de 5 minutos, então os relógios dos dois servidores precisam de NTP. Depois do primeiro webhook assinado de uma instância, o Whatsflow recusa o formato antigo: voltar à imagem anterior da EvoGo deixa recusados os webhooks dessas instâncias.
+
+Reenviar depois de uma queda é seguro para o Whatsflow: a caixa de entrada ignora a mensagem repetida (instância, conversa e id), e recibos e leituras são idempotentes. No pior caso, o disco cresce 256 MB por instância com webhook, o dobro com `WEBHOOK_URL` global (uma fila por URL).
+
+Validação em Linux, no Docker `evogo-ci:1.26` (golang 1.26 com ffmpeg): `go build -buildvcs=false ./...`, `go vet ./...` e `go test -race -count=1 ./...` passaram, e o teste de integração da fila com PostgreSQL 16 (`-tags integration`) também. Cada correção tem um teste que falhou com a correção desfeita numa cópia e passou com ela. Quedas e repetições foram ensaiadas só com servidores falsos, nos testes; nada rodou com conta real nem com o Whatsflow de verdade.
+
 ### Mudanças de comportamento a conhecer
 
 - Depois de um timeout de QR, a instância fica parada até um novo `/instance/connect`. Antes gerava QR de novo para sempre.
@@ -218,6 +240,11 @@ O Pix com chave estática agora envia `InteractiveMessage` no nível principal e
 - (Fase 11) Uma mensagem que não decifra gera um pedido ao celular da própria conta.
 - (Fase 10) Com `SEND_QUEUE_MIN_INTERVAL_MS` maior que zero, as rotas `/send/*` podem demorar até `SEND_QUEUE_MAX_WAIT_SECONDS` e passam a responder 429 quando a fila enche.
 - (Fase 14) Atualizar `alwaysOnline` numa sessão conectada muda a presença do WhatsApp imediatamente. Desligar e ligar a opção numa sessão em uso não exige reconexão.
+- (Fase 18) O corpo do webhook não leva mais o `instanceToken`. Cada entrega vem assinada nos cabeçalhos `X-Evogo-Timestamp` e `X-Evogo-Signature`; quem lia o token do corpo precisa conferir a assinatura.
+- (Fase 18) Com o receptor fora do ar, os eventos esperam no banco (até 72 h) e chegam depois, na ordem da instância. O mesmo evento pode chegar mais de uma vez, quando o receptor o processou mas não respondeu 2xx.
+- (Fase 18) Quem assina `SEND_MESSAGE` passa a receber `SendStatus`.
+- (Fase 18) `/instance/disconnect` não apaga mais os eventos assinados.
+- (Fase 18) `/send/*` responde 409 (`code` `instance_not_logged_in` ou `instance_disconnected`) e 400 em casos que antes eram 500. O texto do erro é o mesmo.
 
 ### O que NÃO foi validado com WhatsApp real
 
@@ -225,17 +252,18 @@ Tudo passou nos testes automatizados, mas nada rodou com uma conta pareada. A AP
 
 ## O que falta
 
-Atualizado em 2026-11-05: os pontos B, C e D foram tratados nas fases 8 a 10 (acima). Ficou o que as fases não resolveram, em C e em E a F.
+Atualizado em 2026-11-05: os pontos B, C e D foram tratados nas fases 8 a 10 (acima). Ficou o que as fases não resolveram, em C e em E a F. Em 2026-12-11, a fase 18 tratou os achados da seção E.
 
 ### A. Decisões suas
 
 1. **Workflow "Build and Publish Docker Image":** falha a cada push na `main` do fork, no passo "Login to Docker Hub", porque publica em `evoapicloud/evolution-go` e o fork não tem as credenciais. Como o GitHub não é usado para testar nem para publicar, o mais simples é (a). Opções: (a) desativar o workflow no fork; (b) trocar a imagem de destino para a sua conta e configurar os segredos; (c) fazer o workflow rodar só no repositório original (`if: github.repository == 'evolution-foundation/evolution-go'`).
 2. **Binário de 64 MB (`evolution-go`, na raiz):** está versionado desde os commits de sincronização com o upstream. Decidir se remove do repositório. Não mexi.
 3. **Branches antigos no GitHub:** apagar ou manter.
+4. **Imagem com a fase 18:** construir e trocar a imagem é decisão sua. Antes dela, ou junto, atualize o Whatsflow com o S2 (veja a fase 18). Os limites da fila do webhook (`WEBHOOK_OUTBOX_*`) têm padrões; mude só se não servirem.
 
 ### B. Ponto 2: operação e segurança
 
-Feito na fase 8. Resta, se quiser: alertas e painel em cima das métricas (nada disso está no repositório), e a varredura de logs só pega chamadas de log numa linha.
+Feito na fase 8. Resta, se quiser: alertas e painel em cima das métricas (nada disso está no repositório), incluindo as da fila do webhook (`evogo_webhook_pending` e `evogo_webhook_oldest_pending_seconds`), e a varredura de logs só pega chamadas de log numa linha.
 
 ### C. Ponto 3: o que a fase 9 não resolveu
 
@@ -248,11 +276,12 @@ Feito na fase 8. Resta, se quiser: alertas e painel em cima das métricas (nada 
 
 Feito na fase 10. Falta decidir os valores para as contas reais (o código não sugere um ritmo "seguro": o WhatsApp decide o que é abuso).
 
-### E. Achados ainda não tratados
+### E. Achados
 
-- **Evento `SendStatus`:** é emitido por `send_service.go` e não pertence a nenhum grupo em `globalEventGroup`, então provavelmente é descartado pelo filtro do webhook mesmo com `ALL` (o `ALL` é expandido no `connect`). Verificar.
-- **`Disconnect` limpa `instance.Events`** quando a instância estava logada. Não ficou claro se é intencional; relacionado ao #111.
-- **Status HTTP dos erros de envio:** o handler devolve 500 para quase tudo, inclusive `ErrInstanceNotLoggedIn`. Um 409 ou 400 seria mais correto.
+Os três achados anteriores foram tratados na fase 18: o evento `SendStatus` (`523da39`), o `Disconnect` que apagava os eventos (`8653f28`) e os códigos HTTP dos erros de envio (`c5ffdf5`).
+
+- **Whatsflow e os códigos novos (mudança do lado dele, não feita):** o `message-send.service.ts` só lê como "nada foi enviado" o 400, o 401/403 e o 404. O 409 (instância sem conta ou desconectada) e o 429 (fila de envio cheia) ficam "incertos", como o 500, embora a EvoGo garanta que os dois saem antes do envio. Incluí-los em `knownRejection` marcaria esses envios como "falhou". Nada quebra sem isso.
+- **RabbitMQ, NATS e WebSocket** não têm fila durável nem assinatura: a fase 18 tratou só o webhook.
 
 ### F. Dependem de conta real ou de decisão
 
@@ -262,6 +291,7 @@ Feito na fase 10. Falta decidir os valores para as contas reais (o código não 
 - **#214** (nono dígito brasileiro): `formatBRNumber` remove o 9 de propósito para DDD ≥ 31. Só dá para saber qual forma entrega com conta real.
 - **Botões e listas no WhatsApp** (#170, #59, #71, #110, #204, #219): a resposta rápida com uma opção apareceu no aparelho no ensaio com `c356ebc`. Os envios com duas e três opções tiveram recibo e foram recebidos com os rótulos corretos. O CTA de URL retornou HTTP 200, sem recibo nem registro no destinatário durante o ensaio. [Registro do ensaio](ensaio-botoes-20261123.md)
 - **QR que não gera** (#85, #148, #186), **#124** (salt do NCT em contas antigas), **#32** (número fixo), **#72** (arquivar com LTHash mismatch em Android).
+- **Fila do webhook com o Whatsflow de verdade:** depois da imagem nova, um ensaio de queda e volta do Whatsflow com uma instância de teste (nunca as contas de venda) confirmaria a retomada e a assinatura de ponta a ponta. Até aqui, só servidores falsos.
 
 ### G. Resto do upstream
 
