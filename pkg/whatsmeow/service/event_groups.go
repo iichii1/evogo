@@ -15,7 +15,7 @@ func globalEventGroup(eventType string) string {
 	switch eventType {
 	case "Message", "UndecryptableMessage":
 		return event_types.MESSAGE
-	case "SendMessage":
+	case "SendMessage", "SendStatus":
 		return event_types.SEND_MESSAGE
 	case "Receipt":
 		return event_types.READ_RECEIPT

@@ -17,6 +17,7 @@ func TestGlobalEventGroup(t *testing.T) {
 	cases := map[string]string{
 		"Message":                 event_types.MESSAGE,
 		"SendMessage":             event_types.SEND_MESSAGE,
+		"SendStatus":              event_types.SEND_MESSAGE, // Status publicado pela API
 		"Receipt":                 event_types.READ_RECEIPT,
 		"Archive":                 event_types.CHAT_PRESENCE,
 		"AccountReachoutTimelock": event_types.CONNECTION,
@@ -42,20 +43,28 @@ var ungroupedEvents = map[string]bool{}
 // whatsmeow.go sem grupo, ou um grupo sem nenhum evento, era descartado em
 // silêncio. Agora o teste falha e obriga a decidir.
 func TestEveryEmittedEventHasAGroup(t *testing.T) {
-	src, err := os.ReadFile("whatsmeow.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	re := regexp.MustCompile(`(?:postMap\["event"\]\s*=\s*|"event":\s*)"(\w+)"`)
-	emitted := map[string]bool{"SendMessage": true} // emitido por send_service.go
+	emitted := map[string]bool{}
 	for _, c := range forwardedCases {
 		emitted[c.name] = true // emitidos por forwardedEvent
 	}
-	for _, m := range re.FindAllSubmatch(src, -1) {
-		emitted[string(m[1])] = true
+	// O handler do WhatsApp e os envios da API (SendMessage e SendStatus, que
+	// por não ter grupo nunca chegava a ninguém).
+	for _, file := range []string{"whatsmeow.go", "../../sendMessage/service/send_service.go"} {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := re.FindAllSubmatch(src, -1)
+		if len(found) == 0 {
+			t.Fatalf("nenhum evento achado em %s, a expressão regular quebrou", file)
+		}
+		for _, m := range found {
+			emitted[string(m[1])] = true
+		}
 	}
 	if len(emitted) < 20 {
-		t.Fatalf("achei só %d eventos em whatsmeow.go, a expressão regular quebrou", len(emitted))
+		t.Fatalf("achei só %d eventos, a expressão regular quebrou", len(emitted))
 	}
 
 	covered := map[string]bool{}
@@ -160,4 +169,30 @@ func TestCallWebhookDeliversPasskeyEventsOnlyToPasskeySubscribers(t *testing.T) 
 			t.Fatalf("o evento chegou %d vezes com a lista de ALL expandida, esperava 1", p.count())
 		}
 	})
+}
+
+// O Status publicado pela API (POST /send/status/*) vai a quem assina
+// SEND_MESSAGE, como as outras mensagens enviadas. Antes não tinha grupo e era
+// descartado mesmo com SEND_MESSAGE (ou ALL) assinado.
+func TestCallWebhookDeliversSendStatusToSendMessageSubscribers(t *testing.T) {
+	newService := func(producer *recordingProducer) *whatsmeowService {
+		return &whatsmeowService{
+			config:          &config.Config{},
+			loggerWrapper:   logger_wrapper.NewLoggerManager(&config.Config{LogDirectory: t.TempDir()}),
+			webhookProducer: producer,
+		}
+	}
+	payload := []byte(`{"event":"SendStatus","data":{"Info":{"Chat":"status@broadcast"}}}`)
+
+	p := &recordingProducer{}
+	newService(p).CallWebhook(&instance_model.Instance{Id: "i1", Webhook: "http://hook", Events: "MESSAGE,SEND_MESSAGE"}, "i1.sendstatus", payload)
+	if p.count() != 1 {
+		t.Fatalf("com SEND_MESSAGE o Status chegou %d vezes, esperava 1", p.count())
+	}
+
+	p = &recordingProducer{}
+	newService(p).CallWebhook(&instance_model.Instance{Id: "i1", Webhook: "http://hook", Events: "MESSAGE"}, "i1.sendstatus", payload)
+	if p.count() != 0 {
+		t.Fatal("sem SEND_MESSAGE o Status não deveria chegar")
+	}
 }

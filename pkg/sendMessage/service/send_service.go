@@ -3222,7 +3222,9 @@ func (s *sendService) sendStatusWebhook(messageSent *MessageSendStruct, instance
 		s.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Failed to marshal webhook payload: %v", instance.Id, err)
 		return
 	}
-	s.whatsmeowService.DispatchWebhook(instance, "sendstatus", values)
+	// "<instância>.<evento>", como os outros eventos: só "sendstatus" era
+	// descartado pelos produtores, que precisam da instância na frente.
+	s.whatsmeowService.DispatchWebhook(instance, strings.ToLower(instance.Id+".SendStatus"), values)
 	if s.config.AmqpGlobalEnabled || s.config.NatsGlobalEnabled {
 		go s.whatsmeowService.SendToGlobalQueues("SendStatus", values, instance.Id)
 	}
