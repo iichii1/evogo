@@ -431,7 +431,7 @@ func (i instances) GetQr(instance *instance_model.Instance) (*QrcodeStruct, erro
 		}
 
 		// Iniciar nova instância para gerar QR code
-		err := i.whatsmeowService.StartInstance(instance.Id)
+		err := i.whatsmeowService.StartPairing(instance.Id)
 		if err != nil {
 			logger.LogError("[%s] Failed to start instance: %v", instance.Id, err)
 			return nil, fmt.Errorf("failed to start instance: %w", err)
@@ -525,7 +525,7 @@ func (i instances) Pair(data *PairStruct, instance *instance_model.Instance) (*P
 			return nil, ErrAlreadyAuthenticated
 		}
 		logger.LogInfo("[%s] No active connection, starting instance for phone pairing", instance.Id)
-		if err := i.whatsmeowService.StartInstance(instance.Id); err != nil {
+		if err := i.whatsmeowService.StartPairing(instance.Id); err != nil {
 			logger.LogError("[%s] Failed to start instance for pairing: %v", instance.Id, err)
 			return nil, fmt.Errorf("failed to start instance: %w", err)
 		}

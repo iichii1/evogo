@@ -27,12 +27,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestAPairedInstanceKeepsTryingWhenTheNetworkIsDownAndStopsOnRequest prova o que o teste unitário não alcança:
-// o StartClient de uma instância já pareada, sem rede, tenta de novo com a espera combinada, ignora um segundo
-// pedido de início enquanto isso e solta tudo na hora em que a sessão é parada. Exige uma rede sem saída
-// (EVOGO_TEST_OFFLINE=1, container numa rede `docker network create --internal`): o aparelho aqui é inventado e
-// nunca deve chegar ao WhatsApp.
-func TestAPairedInstanceKeepsTryingWhenTheNetworkIsDownAndStopsOnRequest(t *testing.T) {
+func offlineService(t *testing.T) *whatsmeowService {
+	t.Helper()
 	authDSN := os.Getenv("EVOGO_TEST_POSTGRES_DSN")
 	usersDSN := os.Getenv("EVOGO_TEST_POSTGRES_USERS_DSN")
 	if authDSN == "" || usersDSN == "" || os.Getenv("EVOGO_TEST_OFFLINE") != "1" {
@@ -60,6 +56,64 @@ func TestAPairedInstanceKeepsTryingWhenTheNetworkIsDownAndStopsOnRequest(t *test
 	clients := runtimestate.New[string, *whatsmeow.Client]()
 	svc := NewWhatsmeowService(repo, authDB, message_repository.NewMessageRepository(db), label_repository.NewLabelRepository(db), cfg, clients, nil, nil, nil, nil, "", nil, nil, logger).(*whatsmeowService)
 
+	return svc
+}
+
+func TestAutomaticStartDoesNotPair(t *testing.T) {
+	svc := offlineService(t)
+	repo := svc.instanceRepository
+	for _, tc := range []struct{ name, jid string }{
+		{"novo", ""},
+		{"revogado", "test:1@s.whatsapp.net"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const id = "7a1c2a9e-1b2c-4d5e-8f90-123456789b02"
+			_ = repo.Delete(id)
+			if _, err := repo.Create(instance_model.Instance{Id: id, Name: tc.name, Token: "test-auto", ClientName: "retry-test", Jid: tc.jid, Events: "MESSAGE"}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { svc.StopClient(id, "test finished"); _ = repo.Delete(id) })
+			if err := repo.UpdateConnected(id, false, "logged out"); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(svc.config.LogDirectory, id, "instance.log")
+			before, _ := os.ReadFile(path)
+			if err := svc.StartInstance(id); err != nil {
+				t.Fatal(err)
+			}
+			var log string
+			waitFor(t, "fim do início automático", 10*time.Second, func() bool {
+				data, _ := os.ReadFile(path)
+				log = strings.TrimPrefix(string(data), string(before))
+				return strings.Contains(log, "Starting websocket") && svc.sessions.Get(id) == nil && (strings.Contains(log, "Failed to connect") || strings.Contains(log, "No saved session"))
+			})
+			if !strings.Contains(log, "No saved session") || strings.Contains(log, "Creating new") {
+				t.Fatal("a consulta tentou parear um dispositivo sem sessão")
+			}
+			inst, err := repo.GetInstanceByID(id)
+			if err != nil || inst.Connected || inst.Qrcode != "" || inst.DisconnectReason != "logged out" {
+				t.Fatal("estado de logout alterado")
+			}
+
+			if err := svc.StartPairing(id); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "pareamento explícito na rede isolada", 10*time.Second, func() bool {
+				data, _ := os.ReadFile(path)
+				return strings.Contains(strings.TrimPrefix(string(data), string(before)), "Creating new device for pairing") && svc.sessions.Get(id) == nil
+			})
+		})
+	}
+}
+
+// TestAPairedInstanceKeepsTryingWhenTheNetworkIsDownAndStopsOnRequest prova o que o teste unitário não alcança:
+// o StartClient de uma instância já pareada, sem rede, tenta de novo com a espera combinada, ignora um segundo
+// pedido de início enquanto isso e solta tudo na hora em que a sessão é parada. Exige uma rede sem saída
+// (EVOGO_TEST_OFFLINE=1, container numa rede `docker network create --internal`): o aparelho aqui é inventado e
+// nunca deve chegar ao WhatsApp.
+func TestAPairedInstanceKeepsTryingWhenTheNetworkIsDownAndStopsOnRequest(t *testing.T) {
+	svc := offlineService(t)
+	repo, cfg, clients := svc.instanceRepository, svc.config, svc.clientPointer
 	container, err := svc.getStoreContainer()
 	if err != nil {
 		t.Fatal(err)

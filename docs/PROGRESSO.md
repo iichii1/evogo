@@ -262,6 +262,12 @@ A EvoGo deixa a política do bucket a cargo do administrador. O aplicativo não 
 
 O processamento de figurinhas usa o decodificador Go com limites de 8 MiB e 4096 pixels por eixo antes da decodificação. O encoder nativo permanece. Os módulos de imagem, PostgreSQL, AMQP, compressão, rede e criptografia foram atualizados. Go 1.26 exige o patch 12 ou superior. Para a série 1.27 use 1.27.5 ou superior. O Dockerfile fixa imagens por digest em Alpine 3.24. Os exemplos exigem chave própria e o aplicativo rejeita os valores publicados anteriormente. O executável antigo da raiz não deve ser utilizado. Compile a partir do fonte.
 
+### 18/12/2026 — Pareamento após logout
+
+A inicialização, as reconexões automáticas e as consultas que usam `StartInstance` só retomam um aparelho salvo. Após um logout, a instância pode manter o JID sem ter uma sessão válida. Antes, até uma consulta de avatar podia abrir o QR nessa situação e substituir o motivo da desconexão por um timeout. Os pedidos explícitos de conexão, QR e pareamento por telefone continuam permitindo criar um aparelho.
+
+`TestAutomaticStartDoesNotPair` cobre instância nova e JID sem aparelho, seguido de pareamento explícito. Usa PostgreSQL e rede isolada com as mesmas variáveis de `TestAPairedInstanceKeepsTryingWhenTheNetworkIsDownAndStopsOnRequest`.
+
 ## O que falta
 
 Atualizado em 2026-11-05: os pontos B, C e D foram tratados nas fases 8 a 10 (acima). Ficou o que as fases não resolveram, em C e em E a F. Em 2026-12-11, a fase 18 tratou os achados da seção E.

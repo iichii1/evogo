@@ -57,6 +57,7 @@ type WhatsmeowService interface {
 	StartClient(clientData *ClientData)
 	ConnectOnStartup(clientName string)
 	StartInstance(instanceId string) error
+	StartPairing(instanceId string) error
 	ReconnectClient(instanceId string) error
 	ClearInstanceCache(instanceId string, token string) error
 	CallWebhook(instance *instance_model.Instance, queueName string, jsonData []byte)
@@ -452,6 +453,10 @@ func isSilentStopReason(reason string) bool {
 // sessão ser parada. Depois faz a limpeza e retorna; ele não reinicia o cliente
 // sozinho. Quem quiser reconectar chama ReconnectClient.
 func (w whatsmeowService) StartClient(cd *ClientData) {
+	w.startClient(cd, true)
+}
+
+func (w whatsmeowService) startClient(cd *ClientData, allowPairing bool) {
 	instanceID := cd.Instance.Id
 	w.loggerWrapper.GetLogger(instanceID).LogInfo("Starting websocket connection to Whatsapp for user '%s'", instanceID)
 
@@ -524,20 +529,25 @@ func (w whatsmeowService) StartClient(cd *ClientData) {
 			w.loggerWrapper.GetLogger(cd.Instance.Id).LogError("[%s] Erro ao obter device store: %v", cd.Instance.Id, err)
 			return
 		}
-	} else {
-		w.loggerWrapper.GetLogger(cd.Instance.Id).LogWarn("[%s] No jid found. Creating new device", cd.Instance.Id)
-		deviceStore = container.NewDevice()
 	}
 
 	if deviceStore == nil {
-		w.loggerWrapper.GetLogger(cd.Instance.Id).LogWarn("[%s] No store found. Creating new one", cd.Instance.Id)
-		deviceStore = container.NewDevice()
-
-		cd.Instance.Connected = false
-		err := w.instanceRepository.UpdateConnected(cd.Instance.Id, cd.Instance.Connected, cd.Instance.DisconnectReason)
-		if err != nil {
-			w.loggerWrapper.GetLogger(cd.Instance.Id).LogError("[%s] Error updating instance: %s", cd.Instance.Id, err)
+		if cd.Instance.Connected {
+			cd.Instance.Connected = false
+			if err := w.instanceRepository.UpdateConnected(instanceID, false, "No saved session"); err != nil {
+				w.loggerWrapper.GetLogger(instanceID).LogError("[%s] Error updating instance: %s", instanceID, err)
+			}
 		}
+
+		// Consultas em segundo plano também chamam StartInstance. Depois de
+		// um logout o JID pode continuar cadastrado sem um aparelho salvo.
+		if !allowPairing {
+			w.loggerWrapper.GetLogger(instanceID).LogInfo("[%s] No saved session; explicit pairing required", instanceID)
+			w.userInfoCache.Delete(cd.Instance.Token)
+			return
+		}
+		w.loggerWrapper.GetLogger(instanceID).LogInfo("[%s] Creating new device for pairing", instanceID)
+		deviceStore = container.NewDevice()
 	}
 
 	platformID, ok := waCompanionReg.DeviceProps_PlatformType_value[strings.ToUpper("chrome")]
@@ -2624,7 +2634,16 @@ func (w *whatsmeowService) sendToQueueOrWebhook(instance *instance_model.Instanc
 	}
 }
 
+// StartInstance apenas retoma sessões existentes, inclusive na inicialização.
 func (w whatsmeowService) StartInstance(instanceId string) error {
+	return w.startInstance(instanceId, false)
+}
+
+func (w whatsmeowService) StartPairing(instanceId string) error {
+	return w.startInstance(instanceId, true)
+}
+
+func (w whatsmeowService) startInstance(instanceId string, allowPairing bool) error {
 	instance, err := w.instanceRepository.GetInstanceByID(instanceId)
 	if err != nil {
 		return err
@@ -2706,7 +2725,7 @@ func (w whatsmeowService) StartInstance(instanceId string) error {
 		}
 	}
 
-	go w.StartClient(clientData)
+	go w.startClient(clientData, allowPairing)
 
 	return nil
 }
