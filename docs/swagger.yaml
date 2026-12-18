@@ -21,6 +21,11 @@ definitions:
       deleteMedia:
         description: só em /chat/delete
         type: boolean
+      groupReceipts:
+        description: optional on /chat/markread only
+        items:
+          $ref: '#/definitions/github_com_evolution-foundation_evolution-go_pkg_chat_service.GroupReceipt'
+        type: array
       lastMessageFromMe:
         type: boolean
       lastMessageId:
@@ -38,6 +43,15 @@ definitions:
         type: string
       timer:
         description: off, 24h, 7d ou 90d
+        type: string
+    type: object
+  github_com_evolution-foundation_evolution-go_pkg_chat_service.GroupReceipt:
+    properties:
+      ids:
+        items:
+          type: string
+        type: array
+      sender:
         type: string
     type: object
   github_com_evolution-foundation_evolution-go_pkg_chat_service.HistorySyncRequestStruct:

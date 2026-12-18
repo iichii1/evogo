@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	instance_model "github.com/evolution-foundation/evolution-go/pkg/instance/model"
@@ -23,12 +24,13 @@ var ErrInvalidChatAction = errors.New("invalid chat action")
 // dela. O WhatsApp usa essa mensagem para saber até onde a ação vale nos outros
 // aparelhos; sem ela, vale até o horário informado ou o de agora.
 type ChatRangeStruct struct {
-	Chat                 string `json:"chat"`
-	LastMessageId        string `json:"lastMessageId,omitempty"`
-	LastMessageTimestamp int64  `json:"lastMessageTimestamp,omitempty"` // segundos desde 1970
-	LastMessageFromMe    bool   `json:"lastMessageFromMe,omitempty"`
-	LastMessageSender    string `json:"lastMessageSender,omitempty"` // obrigatório em grupos, se a mensagem não for sua
-	DeleteMedia          bool   `json:"deleteMedia,omitempty"`       // só em /chat/delete
+	GroupReceipts        []GroupReceipt `json:"groupReceipts,omitempty"` // optional on /chat/markread only
+	Chat                 string         `json:"chat"`
+	LastMessageId        string         `json:"lastMessageId,omitempty"`
+	LastMessageTimestamp int64          `json:"lastMessageTimestamp,omitempty"` // segundos desde 1970
+	LastMessageFromMe    bool           `json:"lastMessageFromMe,omitempty"`
+	LastMessageSender    string         `json:"lastMessageSender,omitempty"` // obrigatório em grupos, se a mensagem não for sua
+	DeleteMedia          bool           `json:"deleteMedia,omitempty"`       // só em /chat/delete
 }
 
 // StarStruct identifica a mensagem a favoritar ou desfavoritar.
@@ -159,9 +161,59 @@ func (c *chatService) sendPatch(instance *instance_model.Instance, patch appstat
 	return nil
 }
 
+type GroupReceipt struct {
+	Sender string   `json:"sender"`
+	IDs    []string `json:"ids"`
+}
+
+// Validate every batch before sending the first receipt.
+func groupSenders(chat types.JID, batches []GroupReceipt) ([]types.JID, error) {
+	if chat.Server != types.GroupServer || len(batches) > 5000 {
+		return nil, ErrInvalidChatAction
+	}
+	senders := make([]types.JID, len(batches))
+	total := 0
+	for i, batch := range batches {
+		sender, err := types.ParseJID(batch.Sender)
+		total += len(batch.IDs)
+		if err != nil || sender.User == "" || strings.Trim(sender.User, "0123456789") != "" ||
+			(sender.Server != types.DefaultUserServer && sender.Server != types.HiddenUserServer) ||
+			len(batch.IDs) == 0 || len(batch.IDs) > 100 || total > 5000 {
+			return nil, ErrInvalidChatAction
+		}
+		for _, id := range batch.IDs {
+			if strings.TrimSpace(id) == "" {
+				return nil, ErrInvalidChatAction
+			}
+		}
+		senders[i] = sender.ToNonAD()
+	}
+	return senders, nil
+}
+
 func (c *chatService) ChatMarkRead(data *ChatRangeStruct, instance *instance_model.Instance) error {
 	patch, err := buildMarkChatPatch(data, true)
-	return c.sendPatch(instance, patch, err, "mark chat as read")
+	if err != nil || len(data.GroupReceipts) == 0 {
+		return c.sendPatch(instance, patch, err, "mark chat as read")
+	}
+	chat, err := parseChat(data.Chat)
+	if err != nil {
+		return err
+	}
+	senders, err := groupSenders(chat, data.GroupReceipts)
+	if err != nil {
+		return err
+	}
+	client, err := c.ensureClientConnected(instance.Id)
+	if err != nil {
+		return err
+	}
+	for i, sender := range senders {
+		if err := client.MarkRead(context.Background(), data.GroupReceipts[i].IDs, time.Now(), chat, sender); err != nil {
+			return errors.New("error marking group messages as read")
+		}
+	}
+	return c.sendPatch(instance, patch, nil, "mark chat as read")
 }
 
 func (c *chatService) ChatMarkUnread(data *ChatRangeStruct, instance *instance_model.Instance) error {
