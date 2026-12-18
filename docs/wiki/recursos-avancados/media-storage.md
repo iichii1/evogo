@@ -98,7 +98,7 @@ MINIO_USE_SSL=true
 
 ```bash
 # Rodar MinIO server
-docker run -d   --name minio   -p 9000:9000   -p 9001:9001   -e MINIO_ROOT_USER=admin   -e MINIO_ROOT_PASSWORD=password   -v minio_data:/data   minio/minio server /data --console-address ":9001"
+O exemplo completo de Compose exige a variável `MINIO_IMAGE`. Informe uma imagem MinIO de origem verificada, corrigida e identificada por digest. Não use uma tag flutuante. Forneça as credenciais por mecanismo seguro.
 
 # Criar bucket via mc (MinIO Client)
 docker run --rm   --network host   minio/mc alias set local http://localhost:9000 admin password
@@ -153,64 +153,17 @@ MINIO_USE_SSL=true
 
 ## Estrutura de Arquivos
 
-### Organização
+O caminho de cada objeto novo segue o formato `evolution-go-medias/<instância>/<sessão de conexão>/<objeto>.<extensão>`. A instância vem do cliente autenticado. A EvoGo cria os outros dois identificadores aleatoriamente. Mensagens de clientes diferentes podem repetir o mesmo ID sem compartilhar uma chave de objeto. Os métodos internos de consulta e exclusão exigem o escopo e o nome simples gerado pelo aplicativo. Caminhos completos e nomes antigos não são aceitos.
 
-Arquivos são armazenados com estrutura organizada:
-
-```
-bucket-name/
-└── evolution-go-medias/
-    ├── image-abc123.jpg
-    ├── video-def456.mp4
-    ├── audio-ghi789.ogg
-    └── document-jkl012.pdf
-```
-
-### Caminho dos Arquivos
-
-Todos os arquivos são armazenados automaticamente no diretório `evolution-go-medias/`:
-
-**Exemplos**:
-- Arquivo: `photo-123.jpg` → Caminho: `evolution-go-medias/photo-123.jpg`
-- Arquivo: `video-456.mp4` → Caminho: `evolution-go-medias/video-456.mp4`
-- Arquivo: `document-789.pdf` → Caminho: `evolution-go-medias/document-789.pdf`
-
----
+Nenhum objeto antigo é movido ou apagado. Uma nova sessão não obtém acesso automático ao prefixo anterior. Não há catálogo legado que comprove a titularidade dessas mídias. Qualquer recuperação de objetos anteriores requer conferência independente do dono. A empresa e o período de titularidade pertencem ao CRM. A sessão de conexão da EvoGo não equivale ao vínculo da empresa e não revoga um link já emitido.
 
 ## URLs Presignadas
 
-### O que são?
+A proteção depende de um bucket privado. A EvoGo não cria nem substitui políticas de bucket. Em instalações anteriores, verifique se ainda existe alguma permissão de leitura anônima. A mudança no aplicativo não revoga permissões persistidas nem links emitidos anteriormente.
 
-**URLs presignadas** são URLs temporárias que permitem acesso a arquivos privados sem expor suas credenciais de acesso.
+O processo precisa de acesso apenas aos objetos do prefixo usado, sem permissão para administrar a política do bucket. Mantenha TLS ativo. A URL assinada dá acesso ao arquivo a quem a possuir. Não a registre em logs nem a compartilhe publicamente.
 
-**Características**:
-- ✅ Válidas por tempo limitado (padrão: 7 dias)
-- ✅ Não requerem autenticação adicional
-- ✅ Assinadas criptograficamente para segurança
-- ✅ Podem ser compartilhadas publicamente durante o período de validade
-
-### Como Funcionam
-
-Quando você armazena ou solicita acesso a um arquivo, o Evolution GO gera automaticamente uma URL presignada com validade de 7 dias.
-
-**Exemplo de URL presignada**:
-```
-https://s3.amazonaws.com/evolution-go-media/evolution-go-medias/photo-123.jpg?
-X-Amz-Algorithm=AWS4-HMAC-SHA256&
-X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20250111%2Fus-east-1%2Fs3%2Faws4_request&
-X-Amz-Date=20250111T100000Z&
-X-Amz-Expires=604800&
-X-Amz-SignedHeaders=host&
-X-Amz-Signature=abc123def456...
-```
-
-### Validade
-
-**Tempo de expiração**: 7 dias (168 horas)
-
-**Após expiração**:
-- A URL retorna erro `403 Forbidden`
-- É necessário gerar uma nova URL através da API
+O adaptador gera um GET assinado por **15 minutos (900 segundos)** em `Store` e `GetURL`. A mensagem inclui o link criado no upload. O prazo começa na assinatura e inclui o tempo na fila de entrega. O destinatário deve tratar links vencidos como indisponíveis. Uma nova emissão requer autorização do consumidor e acesso ao objeto. O método interno `GetURL` não representa uma rota pública de renovação.
 
 ---
 
@@ -320,7 +273,7 @@ Quando o WhatsApp recebe uma imagem, vídeo ou documento:
 
 Para acessar um arquivo já armazenado:
 - Use a URL presignada retornada durante o upload
-- Se a URL expirou (>7 dias), solicite uma nova através da API
+- Após 15 minutos, o acesso exige nova autorização e assinatura.
 
 ### 3. Limpeza de Arquivos Antigos
 
@@ -443,13 +396,13 @@ aws s3 mb s3://evolution-go-media
 
 ### URLs retornam 403 Forbidden
 
-**Causa 1**: URL presignada expirou (>7 dias).
+**Causa 1**: URL presignada expirou após 15 minutos.
 
 **Solução**: Gere nova URL com `GetURL()`.
 
 **Causa 2**: Bucket policy incorreta.
 
-**Solução**: Use presigned URLs (funcionam independente de bucket policy).
+**Solução**: Confira se o principal que assina pode ler esse objeto e se a política não nega a operação. Mantenha a leitura anônima bloqueada.
 
 ### Upload muito lento
 

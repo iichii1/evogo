@@ -250,6 +250,12 @@ Validação em Linux, no Docker `evogo-ci:1.26` (golang 1.26 com ffmpeg): `go bu
 
 Tudo passou nos testes automatizados, mas nada rodou com uma conta pareada. A API exige licença, e o teste real do ciclo de vida foi só até a etapa de QR. Os dois itens que mais precisam de conta real são `/user/profileName` (#176) e o cartão de citação (#189). Veja o roteiro de teste.
 
+### 18/12/2026 — Correções da auditoria de mídia e dependências
+
+A EvoGo deixa a política do bucket a cargo do administrador. O aplicativo não tenta conceder leitura pública e não imprime URLs assinadas na geração de links. GET assinado por 15 minutos, com prefixo por instância e sessão e nome aleatório por upload. Veja [armazenamento](wiki/recursos-avancados/media-storage.md). Políticas antigas, URLs já emitidas e objetos existentes não são alterados.
+
+O processamento de figurinhas usa o decodificador Go com limites de 8 MiB e 4096 pixels por eixo antes da decodificação. O encoder nativo permanece. Os módulos de imagem, PostgreSQL, AMQP, compressão, rede e criptografia foram atualizados. Go 1.26 exige o patch 12 ou superior. Para a série 1.27 use 1.27.5 ou superior. O Dockerfile fixa imagens por digest em Alpine 3.24. Os exemplos exigem chave própria e o aplicativo rejeita os valores publicados anteriormente. O executável antigo da raiz não deve ser utilizado. Compile a partir do fonte.
+
 ## O que falta
 
 Atualizado em 2026-11-05: os pontos B, C e D foram tratados nas fases 8 a 10 (acima). Ficou o que as fases não resolveram, em C e em E a F. Em 2026-12-11, a fase 18 tratou os achados da seção E.

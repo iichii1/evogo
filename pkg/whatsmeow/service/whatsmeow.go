@@ -19,7 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/image/webp"
+	stickerimage "github.com/evolution-foundation/evolution-go/pkg/internal/sticker"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
 	_ "github.com/lib/pq"
@@ -166,6 +167,7 @@ type MyClient struct {
 	webhookProducer   producer_interfaces.Producer
 	websocketProducer producer_interfaces.Producer
 	mediaStorage      storage_interfaces.MediaStorage
+	mediaSession      uuid.UUID
 	processedMessages *cache.Cache
 	natsProducer      producer_interfaces.Producer
 	loggerWrapper     *logger_wrapper.LoggerManager
@@ -642,6 +644,7 @@ func (w whatsmeowService) StartClient(cd *ClientData) {
 		WAClient:           client,
 		eventHandlerID:     1,
 		userID:             cd.Instance.Id,
+		mediaSession:       uuid.New(),
 		token:              cd.Instance.Token,
 		subscriptions:      cd.Subscriptions,
 		webhookUrl:         cd.Instance.Webhook,
@@ -1720,8 +1723,7 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 					}
 
 					if err == nil {
-						webpReader := bytes.NewReader(data)
-						img, decErr := webp.Decode(webpReader)
+						img, decErr := stickerimage.Decode(data)
 						if decErr != nil {
 							mycli.loggerWrapper.GetLogger(mycli.userID).LogWarn("[%s] Failed to decode webp sticker, keeping raw webp: %v", mycli.userID, decErr)
 							extension = ".webp"
@@ -1765,8 +1767,7 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 					mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Processing associated child sticker message", mycli.userID)
 
 					if err == nil {
-						webpReader := bytes.NewReader(data)
-						img, decErr := webp.Decode(webpReader)
+						img, decErr := stickerimage.Decode(data)
 						if decErr != nil {
 							mycli.loggerWrapper.GetLogger(mycli.userID).LogWarn("[%s] Failed to decode webp sticker, keeping raw webp: %v", mycli.userID, decErr)
 							extension = ".webp"
@@ -1819,21 +1820,16 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 				// Only process storage if download was successful
 				if err == nil && len(data) > 0 {
 					if mycli.config.MinioEnabled {
-						fileName := evt.Info.ID + extension
+						fileName := uuid.NewString() + extension
 						storageStart := time.Now()
 
-						mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Uploading to S3/Minio - ID: %s, FileName: %s, Size: %d bytes", mycli.userID, evt.Info.ID, fileName, len(data))
-
-						mediaURL, err := mycli.mediaStorage.Store(context.Background(), data, fileName, mimeType)
+						mediaURL, err := mycli.mediaStorage.Store(context.Background(), storage_interfaces.MediaScope{InstanceID: mycli.userID, SessionID: mycli.mediaSession}, data, fileName, mimeType)
 						storageDuration := time.Since(storageStart)
 
 						if err != nil {
-							mycli.loggerWrapper.GetLogger(mycli.userID).LogError("[%s] Failed to store media in S3/Minio - ID: %s, Size: %d bytes, Duration: %v, Error: %v", mycli.userID, evt.Info.ID, len(data), storageDuration, err)
-
-							// Continue processing without storage URL
-							mycli.loggerWrapper.GetLogger(mycli.userID).LogWarn("[%s] Continuing message processing without S3 URL - ID: %s", mycli.userID, evt.Info.ID)
+							mycli.loggerWrapper.GetLogger(mycli.userID).LogError("S3/Minio upload failed after %v (%T)", storageDuration, err)
 						} else {
-							mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] S3/Minio upload successful - ID: %s, Size: %d bytes, Duration: %v, URL: %s", mycli.userID, evt.Info.ID, len(data), storageDuration, mediaURL)
+							mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("S3/Minio upload successful in %v", storageDuration)
 							messageMap["mediaUrl"] = mediaURL
 							messageMap["mimetype"] = mimeType
 						}
@@ -2769,11 +2765,7 @@ func getExtensionFromMimeType(mimeType string) string {
 	case "application/vnd.openxmlformats-officedocument.presentationml.presentation":
 		return ".pptx"
 	default:
-		// Se não encontrar um tipo conhecido, extrai a extensão do mimetype
-		parts := strings.Split(mimeType, "/")
-		if len(parts) > 1 {
-			return "." + parts[1]
-		}
+		// Never derive an object path from an untrusted MIME subtype.
 		return ".bin"
 	}
 }

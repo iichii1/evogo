@@ -10,3 +10,7 @@ coverage.*
 
 # Pacotes .tar exportados por infra/scripts/export-images.ps1
 /dist/
+
+# Local builds and the legacy executable must stay out of source and image contexts.
+/evolution-go
+/evolution-go.exe

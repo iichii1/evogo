@@ -27,6 +27,7 @@ import (
 	"github.com/chai2010/webp"
 	config "github.com/evolution-foundation/evolution-go/pkg/config"
 	instance_model "github.com/evolution-foundation/evolution-go/pkg/instance/model"
+	stickerimage "github.com/evolution-foundation/evolution-go/pkg/internal/sticker"
 	logger_wrapper "github.com/evolution-foundation/evolution-go/pkg/logger"
 	"github.com/evolution-foundation/evolution-go/pkg/sendqueue"
 	"github.com/evolution-foundation/evolution-go/pkg/utils"
@@ -1355,7 +1356,7 @@ func (s *sendService) SendMediaUrl(data *MediaStruct, instance *instance_model.I
 
 func (s *sendService) sendMediaUrlWithRetry(data *MediaStruct, instance *instance_model.Instance, maxRetries int) (*MessageSendStruct, error) {
 	for attempt := 1; attempt <= maxRetries; attempt++ {
-		s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] SendMediaUrl attempt %d/%d for URL: %s", instance.Id, attempt, maxRetries, data.Url)
+		s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] SendMediaUrl attempt %d/%d", instance.Id, attempt, maxRetries)
 		startTime := time.Now()
 
 		client, err := s.ensureClientConnectedWithRetry(instance.Id, 2)
@@ -1365,8 +1366,6 @@ func (s *sendService) sendMediaUrlWithRetry(data *MediaStruct, instance *instanc
 			}
 			continue
 		}
-
-		s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Iniciando download da URL: %s", instance.Id, data.Url)
 
 		resp, err := http.Get(data.Url)
 		if err != nil {
@@ -2750,8 +2749,7 @@ func (s *sendService) SendMessage(instance *instance_model.Instance, msg *waE2E.
 		} else if sticker != nil {
 			data, err = s.clientPointer.Get(instance.Id).Download(context.Background(), sticker)
 
-			webpReader := bytes.NewReader(data)
-			img, err := webp.Decode(webpReader)
+			img, err := stickerimage.Decode(data)
 			if err == nil {
 				var pngBuffer bytes.Buffer
 				err = png.Encode(&pngBuffer, img)

@@ -13,7 +13,7 @@ services:
       CLIENT_NAME: "evolution"
 
       # Segurança
-      GLOBAL_API_KEY: "sua-chave-api-segura-aqui"
+      GLOBAL_API_KEY: "${GLOBAL_API_KEY:?GLOBAL_API_KEY is required}"
 
       # Banco de Dados PostgreSQL
       POSTGRES_AUTH_DB: "postgresql://postgres:postgres@postgres:5432/evogo_auth?sslmode=disable"
@@ -112,7 +112,7 @@ services:
       - evolution_network
 
   minio:
-    image: minio/minio:latest
+    image: "${MINIO_IMAGE:?Set MINIO_IMAGE to a verified patched MinIO image by digest}"
     container_name: evolution-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"

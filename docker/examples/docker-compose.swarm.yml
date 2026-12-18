@@ -11,7 +11,7 @@ services:
       CLIENT_NAME: "evolution"
 
       # Segurança (OBRIGATÓRIO)
-      GLOBAL_API_KEY: "sua-chave-api-segura-aqui"
+      GLOBAL_API_KEY: "${GLOBAL_API_KEY:?GLOBAL_API_KEY is required}"
 
       # Banco de Dados PostgreSQL (RECOMENDADO)
       POSTGRES_AUTH_DB: "postgresql://postgres:senha@postgres:5432/evogo_auth?sslmode=disable"

@@ -239,7 +239,9 @@ func Load() *Config {
 	panicIfEmpty(config_env.DATABASE_SAVE_MESSAGES, databaseSaveMessages)
 
 	globalApiKey := os.Getenv(config_env.GLOBAL_API_KEY)
-	panicIfEmpty(config_env.GLOBAL_API_KEY, globalApiKey)
+	if !validGlobalAPIKey(globalApiKey) {
+		logger.LogFatal("[CONFIG] GLOBAL_API_KEY must be set to a private value, not an example.")
+	}
 
 	clientName := os.Getenv(config_env.CLIENT_NAME)
 
