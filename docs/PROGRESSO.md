@@ -222,6 +222,12 @@ Reenviar depois de uma queda é seguro para o Whatsflow: a caixa de entrada igno
 
 Validação em Linux, no Docker `evogo-ci:1.26` (golang 1.26 com ffmpeg): `go build -buildvcs=false ./...`, `go vet ./...` e `go test -race -count=1 ./...` passaram, e o teste de integração da fila com PostgreSQL 16 (`-tags integration`) também. Cada correção tem um teste que falhou com a correção desfeita numa cópia e passou com ela. Quedas e repetições foram ensaiadas só com servidores falsos, nos testes; nada rodou com conta real nem com o Whatsflow de verdade.
 
+### Leitura em grupos (2026-12-18)
+
+`POST /chat/markread` aceita o campo opcional `groupReceipts`. Cada lote contém `sender` (JID de telefone ou LID) e `ids` (1 a 100 IDs, até 5.000 no total). A rota valida todos os lotes, envia um recibo por lote com o grupo e o participante separados e só então marca a conversa nos aparelhos. Sem lotes, mantém o comportamento anterior. Uma falha pode ocorrer depois de parte dos recibos ter sido enviada.
+
+Build, vet e testes com detector de corridas passaram em Linux. A imagem em uso aceitou a marcação da conversa em um grupo exclusivo de teste. O envio dos novos recibos por participante ainda não foi ensaiado com contas reais.
+
 ### Mudanças de comportamento a conhecer
 
 - Depois de um timeout de QR, a instância fica parada até um novo `/instance/connect`. Antes gerava QR de novo para sempre.

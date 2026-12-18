@@ -5401,6 +5401,13 @@ const docTemplate = `{
                     "description": "só em /chat/delete",
                     "type": "boolean"
                 },
+                "groupReceipts": {
+                    "description": "optional on /chat/markread only",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_evolution-foundation_evolution-go_pkg_chat_service.GroupReceipt"
+                    }
+                },
                 "lastMessageFromMe": {
                     "type": "boolean"
                 },
@@ -5425,6 +5432,20 @@ const docTemplate = `{
                 },
                 "timer": {
                     "description": "off, 24h, 7d ou 90d",
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_evolution-foundation_evolution-go_pkg_chat_service.GroupReceipt": {
+            "type": "object",
+            "properties": {
+                "ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "sender": {
                     "type": "string"
                 }
             }
