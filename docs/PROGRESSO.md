@@ -268,6 +268,16 @@ A inicialização, as reconexões automáticas e as consultas que usam `StartIns
 
 `TestAutomaticStartDoesNotPair` cobre instância nova e JID sem aparelho, seguido de pareamento explícito. Usa PostgreSQL e rede isolada com as mesmas variáveis de `TestAPairedInstanceKeepsTryingWhenTheNetworkIsDownAndStopsOnRequest`.
 
+### 20/12/2026 — Desempenho de eventos, envios e mídia
+
+- `EVENT_GROUP_DATA=false` por padrão. O evento de mensagem de grupo deixa de consultar o WhatsApp e anexar os participantes. A integração que precisar de `data.groupData` pode reativar a consulta com `true`. A rota `/group/info` continua disponível.
+- O roteamento verifica as assinaturas locais e globais antes de codificar o evento. O webhook exclusivo já nasce sem token. A assinatura continua usando o token atual a cada tentativa, com consulta apenas à coluna necessária e cancelamento pelo contexto. O formato dos brokers foi mantido.
+- O despachante espera quando a fila da instância atinge 256 itens ou o próximo item ultrapassaria 16 MiB em espera. Um evento maior entra sozinho na fila vazia. O limite exclui o trabalho em execução e os produtores bloqueados. A outbox durável mantém limites e política de repetição próprios.
+- Com `CHECK_USER_EXISTS` ativo, validações positivas ficam em memória por cinco minutos, até 4.096 entradas no serviço. A chave inclui a instância, o cliente e o destinatário. Falha no envio invalida a entrada. A leitura automática só agenda um recibo por mensagem recebida aceita, com chat e participante, e respeita a parada da sessão.
+- `DATABASE_SAVE_MESSAGES=true` agrupa recibos do mesmo evento em lotes de até 250 linhas e preserva o referral. Foram reduzidas as escritas de logs no caminho normal.
+- `/message/downloadmedia` usa `DownloadToFile`, arquivo temporário privado e codificação Base64 em blocos de 48 KiB. O corpo JSON mantém o formato anterior. O cancelamento HTTP interrompe a transferência e a espera por reenvio. É necessário espaço temporário para os downloads simultâneos.
+- Benchmark reproduzível da codificação, com a mídia sintética já disponível, via `go test -run '^$' -bench BenchmarkMediaEncoding -benchmem -count=3 ./pkg/message/handler`. Para 8 MiB houve cerca de 50 KiB alocados por resposta em fluxo e 74–83 MiB na versão em memória. Não inclui rede, disco ou tempo de resposta do WhatsApp.
+
 ## O que falta
 
 Atualizado em 2026-11-05: os pontos B, C e D foram tratados nas fases 8 a 10 (acima). Ficou o que as fases não resolveram, em C e em E a F. Em 2026-12-11, a fase 18 tratou os achados da seção E.

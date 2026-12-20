@@ -116,6 +116,9 @@ LOGTYPE=console
 | `GLOBAL_API_KEY` | API authentication key | **Required** |
 | `DATABASE_SAVE_MESSAGES` | Enable message storage | `false` |
 | `WADEBUG` | WhatsApp debug level | `INFO` |
+| `EVENT_GROUP_DATA` | Fetch full group details on every group message, including the participant list in `data.groupData` | `false` |
+
+Use `EVENT_GROUP_DATA=true` only for integrations that require the previous group payload. Group queries remain available through `/group/info`. Media downloads use a private temporary file before streaming the existing JSON response. Allow temporary storage for concurrent downloads.
 
 ---
 
