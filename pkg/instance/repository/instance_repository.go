@@ -1,6 +1,7 @@
 package instance_repository
 
 import (
+	"context"
 	"fmt"
 
 	instance_model "github.com/evolution-foundation/evolution-go/pkg/instance/model"
@@ -16,6 +17,7 @@ import (
 )
 
 type InstanceRepository interface {
+	WebhookToken(context.Context, string) (string, error)
 	Create(instance instance_model.Instance) (*instance_model.Instance, error)
 	GetInstanceByID(instanceId string) (*instance_model.Instance, error)
 	GetConnectedInstanceByID(instanceId string) (*instance_model.Instance, error)
@@ -65,6 +67,12 @@ func (i *instanceRepository) GetInstanceByName(name string) (*instance_model.Ins
 	}
 
 	return &instance, nil
+}
+
+func (i *instanceRepository) WebhookToken(ctx context.Context, id string) (string, error) {
+	var row instance_model.Instance
+	err := i.db.WithContext(ctx).Select("token").Where("id = ?", id).Take(&row).Error
+	return row.Token, err
 }
 
 func (i *instanceRepository) GetInstanceByID(instanceId string) (*instance_model.Instance, error) {

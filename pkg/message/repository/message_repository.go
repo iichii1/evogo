@@ -7,6 +7,7 @@ import (
 )
 
 type MessageRepository interface {
+	InsertReceipts([]message_model.Message) error
 	InsertMessage(message message_model.Message) error
 	GetMessageByID(messageID string) (*message_model.Message, error)
 	DeleteAllMessages() (int64, error)
@@ -31,6 +32,14 @@ func (m *messageRepository) InsertMessage(message message_model.Message) error {
 		Columns:   []clause.Column{{Name: "message_id"}},
 		DoUpdates: clause.AssignmentColumns(messageUpdateColumns(message)),
 	}).Create(&message).Error
+}
+
+// Receipts never overwrite referral metadata.
+func (m *messageRepository) InsertReceipts(rows []message_model.Message) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	return m.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "message_id"}}, DoUpdates: clause.AssignmentColumns([]string{"timestamp", "status", "source"})}).CreateInBatches(rows, 250).Error
 }
 
 func (m *messageRepository) GetMessageByID(messageID string) (*message_model.Message, error) {

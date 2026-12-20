@@ -13,21 +13,21 @@ import (
 )
 
 // instancesByID faz o papel do repositório; a chave do webhook só usa
-// GetInstanceByID.
+// WebhookToken.
 type instancesByID struct {
 	instance_repository.InstanceRepository
 	instances map[string]*instance_model.Instance
 	err       error
 }
 
-func (r instancesByID) GetInstanceByID(id string) (*instance_model.Instance, error) {
+func (r instancesByID) WebhookToken(_ context.Context, id string) (string, error) {
 	if r.err != nil {
-		return nil, r.err
+		return "", r.err
 	}
 	if instance, ok := r.instances[id]; ok {
-		return instance, nil
+		return instance.Token, nil
 	}
-	return nil, gorm.ErrRecordNotFound
+	return "", gorm.ErrRecordNotFound
 }
 
 // A chave da assinatura do webhook é o token atual da instância, lido a cada

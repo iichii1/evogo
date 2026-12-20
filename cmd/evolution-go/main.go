@@ -294,18 +294,18 @@ func newWebhookOutbox(cfg *config.Config, db *gorm.DB, tokens webhook_producer.T
 // da instância, a chave com que o webhook é assinado. Uma instância que não
 // existe mais (ou um ID que nem é de instância) leva ao descarte do evento.
 func instanceWebhookTokens(instances instance_repository.InstanceRepository) webhook_producer.TokenSource {
-	return func(_ context.Context, instanceID string) (string, error) {
+	return func(ctx context.Context, instanceID string) (string, error) {
 		if _, err := uuid.Parse(instanceID); err != nil {
 			return "", webhook_producer.ErrInstanceGone
 		}
-		instance, err := instances.GetInstanceByID(instanceID)
+		token, err := instances.WebhookToken(ctx, instanceID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", webhook_producer.ErrInstanceGone
 		}
 		if err != nil {
 			return "", err
 		}
-		return instance.Token, nil
+		return token, nil
 	}
 }
 
