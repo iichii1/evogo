@@ -16,7 +16,7 @@ import (
 	message_repository "github.com/evolution-foundation/evolution-go/pkg/message/repository"
 	"github.com/evolution-foundation/evolution-go/pkg/utils"
 	whatsmeow_service "github.com/evolution-foundation/evolution-go/pkg/whatsmeow/service"
-	"github.com/vincent-petithory/dataurl"
+
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -31,7 +31,7 @@ type MessageService interface {
 	SubscribePresence(data *SubscribePresenceStruct, instance *instance_model.Instance) (*SubscribePresenceResult, error)
 	MarkRead(data *MarkReadStruct, instance *instance_model.Instance) (string, error)
 	MarkPlayed(data *MarkPlayedStruct, instance *instance_model.Instance) (string, error)
-	DownloadMedia(data *DownloadMediaStruct, instance *instance_model.Instance, request *http.Request) (*dataurl.DataURL, string, error)
+	DownloadMedia(data *DownloadMediaStruct, instance *instance_model.Instance, request *http.Request) (*MediaFile, string, error)
 	GetMessageStatus(data *MessageStatusStruct, instance *instance_model.Instance) (*message_model.Message, string, error)
 	DeleteMessageEveryone(data *MessageStruct, instance *instance_model.Instance) (string, string, error)
 	EditMessage(data *EditMessageStruct, instance *instance_model.Instance) (string, string, error)
@@ -407,7 +407,7 @@ func (m *messageService) MarkPlayed(data *MarkPlayedStruct, instance *instance_m
 	return ts.String(), nil
 }
 
-func (m *messageService) DownloadMedia(data *DownloadMediaStruct, instance *instance_model.Instance, request *http.Request) (*dataurl.DataURL, string, error) {
+func (m *messageService) DownloadMedia(data *DownloadMediaStruct, instance *instance_model.Instance, request *http.Request) (*MediaFile, string, error) {
 	client, err := m.ensureClientConnected(instance.Id)
 	if err != nil {
 		return nil, "", err
@@ -430,26 +430,35 @@ func (m *messageService) DownloadMedia(data *DownloadMediaStruct, instance *inst
 		}
 	}
 
-	userDirectory := fmt.Sprintf(`files/user_%s`, instance.Id)
-	_, err = os.Stat(userDirectory)
-	if os.IsNotExist(err) {
-		errDir := os.MkdirAll(userDirectory, 0751)
-		if errDir != nil {
-			m.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Could not create user directory (%s)", instance.Id, userDirectory)
-			return nil, "", errDir
-		}
+	file, err := newMediaFile(mimetype)
+	if err != nil {
+		return nil, "", err
 	}
-
 	retrier := mediaRetrier{
 		send: client.SendMediaRetryReceipt,
 		wait: func(messageID string) (<-chan *events.MediaRetry, func()) {
 			return m.whatsmeowService.WaitMediaRetry(instance.Id, messageID)
 		},
-		download: client.Download,
-		timeout:  mediaRetryTimeout,
+		download: func(ctx context.Context, msg whatsmeow.DownloadableMessage) ([]byte, error) {
+			if err := file.Truncate(0); err != nil {
+				return nil, err
+			}
+			if _, err := file.Seek(0, 0); err != nil {
+				return nil, err
+			}
+			return nil, client.DownloadToFile(ctx, msg, file)
+		},
+		timeout: mediaRetryTimeout,
 	}
-	mediaData, err := retrier.fetch(context.Background(), media, retryInfo)
+	_, err = retrier.fetch(request.Context(), media, retryInfo)
+	if err == nil {
+		_, err = file.Seek(0, 0)
+	}
+	if err == nil {
+		err = request.Context().Err()
+	}
 	if err != nil {
+		file.Close()
 		m.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Failed to download %s", instance.Id, kind)
 		if errors.Is(err, ErrMediaGone) || errors.Is(err, ErrMediaRetryTimeout) {
 			return nil, "", err
@@ -457,9 +466,7 @@ func (m *messageService) DownloadMedia(data *DownloadMediaStruct, instance *inst
 		return nil, "", fmt.Errorf("Failed to download %s %v", kind, err)
 	}
 
-	dataURL := dataurl.New(mediaData, mimetype)
-
-	return dataURL, ts.String(), nil
+	return file, ts.String(), nil
 }
 
 // OrderStruct identifica um pedido recebido: os campos orderId e token da
@@ -568,4 +575,28 @@ func NewMessageService(
 		loggerWrapper:     loggerWrapper,
 		presenceRestorer:  newPresenceRestorer(presenceRestoreDelay, loggerWrapper),
 	}
+}
+
+// MediaFile is private to one request and removed even after a partial response.
+type MediaFile struct {
+	*os.File
+	MIME     string
+	unlinked bool
+}
+
+func newMediaFile(mime string) (*MediaFile, error) {
+	f, err := os.CreateTemp("", "evogo-media-*")
+	if err != nil {
+		return nil, err
+	}
+	// Unlink now where supported, so even a process crash leaves no media.
+	unlinked := os.Remove(f.Name()) == nil
+	return &MediaFile{File: f, MIME: mime, unlinked: unlinked}, nil
+}
+func (f *MediaFile) Close() error {
+	err := f.File.Close()
+	if f.unlinked {
+		return err
+	}
+	return errors.Join(err, os.Remove(f.Name()))
 }

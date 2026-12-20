@@ -1,8 +1,14 @@
 package message_handler
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
+	"strings"
 
 	instance_model "github.com/evolution-foundation/evolution-go/pkg/instance/model"
 	message_service "github.com/evolution-foundation/evolution-go/pkg/message/service"
@@ -292,7 +298,7 @@ func (m *messageHandler) DownloadMedia(ctx *gin.Context) {
 		return
 	}
 
-	dataUrl, ts, err := m.messageService.DownloadMedia(data, instance, ctx.Request)
+	file, ts, err := m.messageService.DownloadMedia(data, instance, ctx.Request)
 	if err != nil {
 		switch {
 		case errors.Is(err, message_service.ErrMediaGone):
@@ -307,12 +313,55 @@ func (m *messageHandler) DownloadMedia(ctx *gin.Context) {
 		return
 	}
 
-	responseData := gin.H{
-		"base64":    dataUrl.String(),
-		"timestamp": ts,
+	defer file.Close()
+	ctx.Header("Content-Type", "application/json; charset=utf-8")
+	if err := streamMedia(ctx.Request.Context(), ctx.Writer, file, file.MIME, ts); err != nil {
+		ctx.Abort()
 	}
+}
 
-	ctx.JSON(http.StatusOK, gin.H{"message": "success", "data": responseData})
+func streamMedia(ctx context.Context, w io.Writer, r io.Reader, contentType, ts string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if mt, _, err := mime.ParseMediaType(contentType); err != nil || !strings.Contains(mt, "/") {
+		contentType = "application/octet-stream"
+	}
+	prefix, err := json.Marshal("data:" + contentType + ";base64,")
+	if err != nil {
+		return err
+	}
+	stamp, err := json.Marshal(ts)
+	if err != nil {
+		return err
+	}
+	if _, err = io.WriteString(w, "{\"data\":{\"base64\":"+string(prefix[:len(prefix)-1])); err != nil {
+		return err
+	}
+	encoder := base64.NewEncoder(base64.StdEncoding, w)
+	buf := make([]byte, 48<<10)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, readErr := r.Read(buf)
+		if n > 0 {
+			if _, err = encoder.Write(buf[:n]); err != nil {
+				return err
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
+	if err = encoder.Close(); err != nil {
+		return err
+	}
+	_, err = io.WriteString(w, "\",\"timestamp\":"+string(stamp)+"},\"message\":\"success\"}")
+	return err
 }
 
 // GetOrder get the items of a received order
