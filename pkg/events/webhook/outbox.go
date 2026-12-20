@@ -581,8 +581,6 @@ func (o *Outbox) run(l *outboxLane) {
 			o.mu.Unlock()
 			if recoveredAfter > 0 {
 				log.LogInfo("[%s] webhook delivered again after %d failed attempt(s) - url: %s, status: %d", instanceID, recoveredAfter, redacted, status)
-			} else {
-				log.LogInfo("[%s] webhook sent successfully - url: %s, status: %d", instanceID, redacted, status)
 			}
 			continue
 		}

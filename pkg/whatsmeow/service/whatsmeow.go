@@ -62,6 +62,7 @@ type WhatsmeowService interface {
 	ClearInstanceCache(instanceId string, token string) error
 	CallWebhook(instance *instance_model.Instance, queueName string, jsonData []byte)
 	DispatchWebhook(instance *instance_model.Instance, queueName string, jsonData []byte)
+	DispatchEvent(*instance_model.Instance, string, []byte, string, string)
 	SendToGlobalQueues(event string, jsonData []byte, userId string)
 	ForceUpdateJid(instanceId string, number string) error
 	UpdateInstanceSettings(instanceId string) error
@@ -805,26 +806,7 @@ func (w whatsmeowService) teardownClient(cd *ClientData, session *runtimestate.S
 
 	// Mantém o evento LoggedOut que o antigo kill channel emitia, agora com o
 	// motivo real da parada.
-	postMap := map[string]interface{}{
-		"event":         "LoggedOut",
-		"data":          map[string]interface{}{"reason": reason},
-		"instanceToken": mycli.token,
-		"instanceId":    mycli.userID,
-		"instanceName":  cd.Instance.Name,
-	}
-	queueName := strings.ToLower(fmt.Sprintf("%s.%s", instanceID, "LoggedOut"))
-
-	values, err := json.Marshal(postMap)
-	if err != nil {
-		w.loggerWrapper.GetLogger(instanceID).LogError("[%s] Failed to marshal JSON for queue", instanceID)
-		return
-	}
-
-	w.DispatchWebhook(cd.Instance, queueName, values)
-
-	if w.config.AmqpGlobalEnabled || w.config.NatsGlobalEnabled {
-		go w.SendToGlobalQueues("LoggedOut", values, mycli.userID)
-	}
+	mycli.emit(map[string]any{"event": "LoggedOut", "data": map[string]any{"reason": reason}}, "")
 }
 
 // startPresenceUpdates inicia a rotina de presença uma única vez por cliente.
@@ -988,19 +970,8 @@ func (mycli *MyClient) handleQRCodes(codes []string) {
 					"count":    mycli.qrcodeCount,
 					"maxCount": mycli.config.QrcodeMaxCount,
 				},
-				"instanceToken": mycli.token,
-				"instanceId":    instanceID,
-				"instanceName":  mycli.Instance.Name,
 			}
-			queueName := strings.ToLower(fmt.Sprintf("%s.%s", instanceID, "QRCode"))
-			if values, err := json.Marshal(postMap); err == nil {
-				mycli.service.DispatchWebhook(mycli.Instance, queueName, values)
-				if mycli.config.AmqpGlobalEnabled || mycli.config.NatsGlobalEnabled {
-					go mycli.service.SendToGlobalQueues("QRCode", values, instanceID)
-				}
-			} else {
-				mycli.loggerWrapper.GetLogger(instanceID).LogError("[%s] Failed to marshal JSON for queue", instanceID)
-			}
+			mycli.emit(postMap, "")
 
 			// Rotation timing: first code lives ~60s, subsequent ~20s (whatsmeow native).
 			timeout := 20 * time.Second
@@ -1048,19 +1019,10 @@ func (mycli *MyClient) teardownQR(reason string, forceLogout bool) {
 		data["forceLogout"] = forceLogout
 	}
 	postMap := map[string]interface{}{
-		"event":         "QRTimeout",
-		"data":          data,
-		"instanceToken": mycli.token,
-		"instanceId":    instanceID,
-		"instanceName":  mycli.Instance.Name,
+		"event": "QRTimeout",
+		"data":  data,
 	}
-	queueName := strings.ToLower(fmt.Sprintf("%s.%s", instanceID, "QRTimeout"))
-	if values, err := json.Marshal(postMap); err == nil {
-		mycli.service.DispatchWebhook(mycli.Instance, queueName, values)
-		if mycli.config.AmqpGlobalEnabled || mycli.config.NatsGlobalEnabled {
-			go mycli.service.SendToGlobalQueues("QRTimeout", values, instanceID)
-		}
-	}
+	mycli.emit(postMap, "")
 
 	// Para a sessão; o StartClient desconecta e limpa os registros. O cliente
 	// NÃO é reiniciado: antes ele voltava a gerar QR sozinho, e uma instância
@@ -1090,6 +1052,23 @@ func configureClient(client *whatsmeow.Client) {
 	client.EnableAutoReconnect = false
 	client.AutoTrustIdentity = true
 	client.AutomaticMessageRerequestFromPhone = true
+}
+
+// Schedule only after group/status filters and JID normalization. Capture
+// values, not the mutable event, and never acknowledge from a stopped session.
+func (mycli *MyClient) scheduleAutoRead(info *types.MessageInfo, mark func(context.Context, []types.MessageID, time.Time, types.JID, types.JID, ...types.ReceiptType) error) {
+	if !mycli.Instance.ReadMessages || info.IsFromMe {
+		return
+	}
+	chat, sender, id, at := info.Chat, info.Sender, info.ID, info.Timestamp
+	time.AfterFunc(time.Second, func() {
+		if mycli.session.IsStopping() {
+			return
+		}
+		if err := mark(context.Background(), []types.MessageID{id}, at, chat, sender); err != nil {
+			mycli.loggerWrapper.GetLogger(mycli.userID).LogWarn("Auto-read failed (%T)", err)
+		}
+	})
 }
 
 func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
@@ -1400,44 +1379,6 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 	case *events.Message:
 		doWebhook = true
 		postMap["event"] = "Message"
-		// Message received
-
-		// Log message arrival with detailed info
-		messageSize := "unknown"
-		if evt.Message.GetDocumentMessage() != nil && evt.Message.GetDocumentMessage().FileLength != nil {
-			messageSize = fmt.Sprintf("%d bytes", *evt.Message.GetDocumentMessage().FileLength)
-		} else if evt.Message.GetVideoMessage() != nil && evt.Message.GetVideoMessage().FileLength != nil {
-			messageSize = fmt.Sprintf("%d bytes", *evt.Message.GetVideoMessage().FileLength)
-		} else if evt.Message.GetImageMessage() != nil && evt.Message.GetImageMessage().FileLength != nil {
-			messageSize = fmt.Sprintf("%d bytes", *evt.Message.GetImageMessage().FileLength)
-		} else if evt.Message.GetAudioMessage() != nil && evt.Message.GetAudioMessage().FileLength != nil {
-			messageSize = fmt.Sprintf("%d bytes", *evt.Message.GetAudioMessage().FileLength)
-		}
-
-		mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] ===== MESSAGE RECEIVED ===== ID: %s, From: %s, Type: %s, Size: %s", mycli.userID, evt.Info.ID, evt.Info.Chat.String(), evt.Info.Type, messageSize)
-
-		// se readMessages for true ele marca como lida
-		if mycli.Instance.ReadMessages {
-			messageIDs := []string{evt.Info.ID}
-			err := mycli.WAClient.MarkRead(context.Background(), messageIDs, time.Now(), evt.Info.Sender, evt.Info.Sender)
-			if err != nil {
-				mycli.loggerWrapper.GetLogger(mycli.userID).LogError("[%s] Failed to auto-mark message as read: %v", mycli.userID, err)
-			} else {
-				mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Auto-marked message as read from %s", mycli.userID, evt.Info.Chat.String())
-			}
-		}
-
-		// se ignoreStatus for true e o chat for broadcast ou o id for broadcast retorna
-		if mycli.Instance.IgnoreStatus && (strings.Contains(evt.Info.Chat.String(), "@broadcast") || strings.Contains(evt.Info.ID, "@broadcast")) {
-			return
-		}
-
-		// se ignoreGroup for true e o chat for grupo retorna
-		if mycli.Instance.IgnoreGroups && strings.Contains(evt.Info.Chat.String(), "@g.us") {
-			return
-		}
-
-		// Verifica advanced settings para ignorar grupos
 		if (mycli.config.EventIgnoreGroup || mycli.Instance.IgnoreGroups) && strings.Contains(evt.Info.Chat.String(), "@g.us") {
 			return
 		}
@@ -1454,7 +1395,6 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 		chatStr := evt.Info.Chat.String()
 
 		if strings.Contains(senderStr, "@lid") && strings.Contains(senderAltStr, "@s.whatsapp.net") {
-			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Detected LID/WhatsApp JID swap case - Sender: %s, SenderAlt: %s", mycli.userID, senderStr, senderAltStr)
 
 			// Limpa os IDs antes de fazer a troca
 			cleanSenderAlt := cleanSenderID(senderAltStr)
@@ -1473,8 +1413,6 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 				evt.Info.SenderAlt = cleanedLID
 			}
 
-			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] JID swap completed - New Sender: %s, New SenderAlt: %s, New Chat: %s",
-				mycli.userID, evt.Info.Sender.String(), evt.Info.SenderAlt.String(), evt.Info.Chat.String())
 		} else {
 			// Comportamento normal: apenas limpa os IDs
 			cleanSender := cleanSenderID(senderStr)
@@ -1488,71 +1426,42 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 			}
 		}
 
-		// Auto-marca mensagens como lidas se configurado
-		if mycli.Instance.ReadMessages && !evt.Info.IsFromMe {
-			go func() {
-				time.Sleep(1 * time.Second) // Pequeno delay para parecer mais natural
-				err := mycli.WAClient.MarkRead(context.Background(), []types.MessageID{evt.Info.ID}, evt.Info.Timestamp, evt.Info.Chat, evt.Info.Sender)
-				if err != nil {
-					mycli.loggerWrapper.GetLogger(mycli.userID).LogError("[%s] Failed to auto-mark message as read: %v", mycli.userID, err)
-				} else {
-					mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Auto-marked message as read from %s", mycli.userID, evt.Info.Chat.String())
-				}
-			}()
-		}
-
+		mycli.scheduleAutoRead(&evt.Info, mycli.WAClient.MarkRead)
 		parsedMessageType := utils.GetMessageType(evt.Message)
 		if parsedMessageType == "ignore" || strings.HasPrefix(parsedMessageType, "unknown_protocol_") {
 			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Message ignored because it's a unknown protocol message", mycli.userID)
 			return
 		}
 
-		if postMap["data"] != nil {
-			jsonBytes, err := json.Marshal(postMap["data"])
+		wantsMessage := WantsEvent(mycli.Instance, mycli.config, "Message", evt.Info.Chat.String())
+		wantsButton := WantsEvent(mycli.Instance, mycli.config, "ButtonClick", "")
+		// Preserve local persistence, poll handling and button subscriptions even without a message sink.
+		if !wantsMessage && !wantsButton && !mycli.config.DatabaseSaveMessages && evt.Message.GetPollUpdateMessage() == nil {
+			return
+		}
+		dataMap := make(map[string]any)
+		if wantsMessage {
+			snapshot := *evt
+			snapshot.RawMessage = nil
+			encoded, err := json.Marshal(&snapshot)
 			if err != nil {
-				mycli.loggerWrapper.GetLogger(mycli.userID).LogError("[%s] Failed to marshal postMap['data']: %v", mycli.userID, err)
+				mycli.loggerWrapper.GetLogger(userID).LogError("Message encoding failed (%T)", err)
 				return
 			}
-
-			var dataMap map[string]interface{}
-			err = json.Unmarshal(jsonBytes, &dataMap)
-			if err != nil {
-				mycli.loggerWrapper.GetLogger(mycli.userID).LogError("[%s] Failed to unmarshal postMap['data'] to map[string]interface{}: %v", mycli.userID, err)
+			decoder := json.NewDecoder(bytes.NewReader(encoded))
+			decoder.UseNumber()
+			if err = decoder.Decode(&dataMap); err != nil {
+				mycli.loggerWrapper.GetLogger(userID).LogError("Message conversion failed (%T)", err)
 				return
 			}
-
-			postMap["data"] = dataMap
-		} else {
-			postMap["data"] = make(map[string]interface{})
 		}
-
-		dataMap, ok := postMap["data"].(map[string]interface{})
-		if !ok {
-			dataMap = make(map[string]interface{})
-		}
-
 		referral := extractReferralFromMessage(evt.Message)
 
 		if evt.Message.GetPollUpdateMessage() != nil {
-			fmt.Printf("[POLL DEBUG] 🎯 PollUpdateMessage detected!\n")
-			fmt.Printf("[POLL DEBUG] � BEFORE accessing evt.Info - Sender: %s, Server: %s\n", evt.Info.Sender.String(), evt.Info.Sender.Server)
-			fmt.Printf("[POLL DEBUG] 📍 BEFORE accessing evt.Info - SenderAlt: %s\n", evt.Info.SenderAlt.String())
-			fmt.Printf("[POLL DEBUG] �� mycli.WAClient is nil: %v\n", mycli.WAClient == nil)
-			if mycli.WAClient != nil {
-				fmt.Printf("[POLL DEBUG] ✅ mycli.WAClient is initialized: %s\n", mycli.WAClient.Store.ID)
-			}
-
 			decrypted, err := mycli.clientPointer.Get(mycli.userID).DecryptPollVote(context.Background(), evt)
 			if err != nil {
 				mycli.loggerWrapper.GetLogger(mycli.userID).LogError("[%s] Failed to decrypt vote: %v", mycli.userID, err)
 			} else {
-				mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Selected options in decrypted vote:", mycli.userID)
-				for _, option := range decrypted.SelectedOptions {
-					mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("- %X", option)
-
-				}
-
-				// NOVO: Salvar voto no banco de dados de forma NÃO-INVASIVA
 				if mycli.pollService != nil {
 					go func() {
 						defer func() {
@@ -1642,7 +1551,7 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 			dataMap["referral"] = referral
 		}
 
-		if mycli.config.WebhookFiles {
+		if wantsMessage && mycli.config.WebhookFiles {
 			isMedia := false
 
 			img := evt.Message.GetImageMessage()
@@ -1862,7 +1771,7 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 		}
 
 		isGroup := strings.HasSuffix(evt.Info.Chat.String(), "@g.us")
-		if isGroup {
+		if isGroup && mycli.config.EventGroupData && wantsMessage {
 			groupData, err := mycli.WAClient.GetGroupInfo(context.Background(), evt.Info.Chat)
 			if err == nil {
 				dataMap["groupData"] = groupData
@@ -1917,7 +1826,6 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 				"buttonText": resp.GetSelectedDisplayText(),
 				"type":       "buttons_response",
 			}
-			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Button click detected (legacy): buttonId=%s, buttonText=%s", mycli.userID, resp.GetSelectedButtonID(), resp.GetSelectedDisplayText())
 		} else if resp := evt.Message.GetInteractiveResponseMessage(); resp != nil {
 			// NativeFlow interactive response (quick_reply, cta_url, cta_call, cta_copy)
 			if nf := resp.GetNativeFlowResponseMessage(); nf != nil {
@@ -1942,7 +1850,6 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 					"name":       nf.GetName(),
 					"paramsJSON": nf.GetParamsJSON(),
 				}
-				mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Button click detected (native_flow): name=%s, buttonId=%s, buttonText=%s", mycli.userID, nf.GetName(), buttonId, buttonText)
 			}
 		} else if resp := evt.Message.GetTemplateButtonReplyMessage(); resp != nil {
 			// Template button reply
@@ -1951,7 +1858,6 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 				"buttonText": resp.GetSelectedDisplayText(),
 				"type":       "template_button_reply",
 			}
-			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Button click detected (template): buttonId=%s, buttonText=%s", mycli.userID, resp.GetSelectedID(), resp.GetSelectedDisplayText())
 		} else if resp := evt.Message.GetListResponseMessage(); resp != nil {
 			// List response (single select)
 			buttonClickData = map[string]interface{}{
@@ -1960,11 +1866,10 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 				"type":        "list_response",
 				"description": resp.GetDescription(),
 			}
-			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] List selection detected: rowId=%s, title=%s", mycli.userID, resp.GetSingleSelectReply().GetSelectedRowID(), resp.GetTitle())
 		}
 
 		// Se detectou clique em botão, emite evento separado "ButtonClick"
-		if buttonClickData != nil {
+		if buttonClickData != nil && wantsButton {
 			buttonClickMap := map[string]interface{}{
 				"event": "ButtonClick",
 				"data": map[string]interface{}{
@@ -1980,90 +1885,58 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 					"timestamp":  evt.Info.Timestamp.Unix(),
 					"extraData":  buttonClickData,
 				},
-				"instanceToken": mycli.token,
-				"instanceId":    mycli.userID,
-				"instanceName":  mycli.Instance.Name,
 			}
-
-			buttonClickJSON, err := json.Marshal(buttonClickMap)
-			if err == nil {
-				buttonClickQueue := strings.ToLower(fmt.Sprintf("%s.buttonclick", userID))
-				mycli.service.DispatchWebhook(mycli.Instance, buttonClickQueue, buttonClickJSON)
-				if mycli.config.AmqpGlobalEnabled || mycli.config.NatsGlobalEnabled {
-					go mycli.service.SendToGlobalQueues("ButtonClick", buttonClickJSON, mycli.userID)
-				}
-				mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] ===== BUTTON CLICK EVENT DISPATCHED ===== Type: %s, ButtonId: %s", mycli.userID, buttonClickData["type"], buttonClickData["buttonId"])
-			}
+			mycli.emit(buttonClickMap, "")
 		}
-
-		mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] ===== MESSAGE PROCESSING COMPLETED ===== ID: %s, From: %s, Type: %s, Webhook: %v", mycli.userID, evt.Info.ID, evt.Info.Chat.String(), evt.Info.Type, doWebhook)
 	case *events.Receipt:
 		doWebhook = true
 		postMap["event"] = "Receipt"
 
 		// se ignoreGroup for true e o chat for grupo retorna
-		if mycli.Instance.IgnoreGroups && strings.Contains(evt.Chat.String(), "@g.us") {
+		if (mycli.Instance.IgnoreGroups || mycli.config.EventIgnoreGroup) && strings.Contains(evt.Chat.String(), "@g.us") {
 			return
 		}
 
-		if mycli.config.EventIgnoreGroup && strings.Contains(evt.Chat.String(), "@g.us") {
+		if len(evt.MessageIDs) == 0 {
 			return
 		}
-
-		mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Receipt received with ID: %s from %s with type %s", mycli.userID, evt.MessageIDs[0], evt.SourceString(), evt.Type)
-
-		if evt.Type == types.ReceiptTypeRead || evt.Type == types.ReceiptTypeReadSelf {
-
-			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Message was read by %s", mycli.userID, evt.SourceString())
-			if evt.Type == types.ReceiptTypeRead {
-				postMap["state"] = "Read"
-				for _, v := range evt.MessageIDs {
-					messageKey := fmt.Sprintf("%s_%s_%s", mycli.userID, v, "Read")
-					if _, found := mycli.processedMessages.Get(messageKey); found {
-						mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Message duplicated ignored: %s", mycli.userID, v)
+		if !mycli.config.DatabaseSaveMessages && !WantsEvent(mycli.Instance, mycli.config, "Receipt", evt.Chat.String()) {
+			return
+		}
+		switch evt.Type {
+		case types.ReceiptTypeReadSelf:
+			postMap["state"] = "ReadSelf"
+		case types.ReceiptTypeRead, types.ReceiptTypeDelivered:
+			status := "Read"
+			if evt.Type == types.ReceiptTypeDelivered {
+				status = "Delivered"
+			}
+			postMap["state"] = status
+			var rows []message_model.Message
+			fresh := false
+			if status == "Delivered" || mycli.config.DatabaseSaveMessages {
+				for _, id := range evt.MessageIDs {
+					key := mycli.userID + "_" + id + "_" + status
+					if err := mycli.processedMessages.Add(key, true, 30*time.Minute); err != nil {
 						continue
 					}
-
-					mycli.processedMessages.Set(messageKey, true, 30*time.Minute)
-
-					var message message_model.Message
-
-					message.MessageID = v
-					message.Timestamp = evt.Timestamp.Format("2006-01-02 15:04:05")
-					message.Status = "Read"
-					message.Source = evt.Chat.ToNonAD().User
-
+					fresh = true
 					if mycli.config.DatabaseSaveMessages {
-						mycli.persistMessageAsync(message)
+						rows = append(rows, message_model.Message{MessageID: id, Timestamp: evt.Timestamp.Format("2006-01-02 15:04:05"), Status: status, Source: evt.Chat.ToNonAD().User})
 					}
 				}
-			} else {
-				postMap["state"] = "ReadSelf"
 			}
-		} else if evt.Type == types.ReceiptTypeDelivered {
-			postMap["state"] = "Delivered"
-
-			var message message_model.Message
-
-			message.MessageID = evt.MessageIDs[0]
-			message.Timestamp = evt.Timestamp.Format("2006-01-02 15:04:05")
-			message.Status = "Delivered"
-			message.Source = evt.Chat.ToNonAD().User
-
-			messageKey := fmt.Sprintf("%s_%s_%s", mycli.userID, evt.MessageIDs[0], "Delivered")
-			if _, found := mycli.processedMessages.Get(messageKey); found {
-				mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Message duplicated ignored: %s", mycli.userID, evt.MessageIDs[0])
+			if !fresh && status == "Delivered" {
 				return
 			}
-
-			mycli.processedMessages.Set(messageKey, true, 30*time.Minute)
-
-			if mycli.config.DatabaseSaveMessages {
-				mycli.persistMessageAsync(message)
+			if len(rows) > 0 && mycli.messageRepository != nil {
+				go func() {
+					if err := mycli.messageRepository.InsertReceipts(rows); err != nil {
+						mycli.loggerWrapper.GetLogger(mycli.userID).LogError("Receipt batch failed (%T)", err)
+					}
+				}()
 			}
-
-			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Message delivered to %s", mycli.userID, evt.SourceString())
-		} else {
+		default:
 			return
 		}
 	case *events.Presence:
@@ -2072,14 +1945,8 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 
 		if evt.Unavailable {
 			postMap["state"] = "offline"
-			if evt.LastSeen.IsZero() {
-				mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] User is now offline", mycli.userID)
-			} else {
-				mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] User is now offline since %s", mycli.userID, evt.LastSeen.Format("2006-01-02 15:04:05"))
-			}
 		} else {
 			postMap["state"] = "online"
-			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] User is now online", mycli.userID)
 		}
 	case *events.Archive:
 		doWebhook = true
@@ -2094,11 +1961,9 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 		doWebhook = true
 		postMap["event"] = "HistorySync"
 
-		mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] History sync event received %+v", mycli.userID, evt.Data.SyncType)
 	case *events.AppState:
 		mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] App state event received %+v", mycli.userID, evt)
 	case *events.LoggedOut:
-		doWebhook = true
 		postMap["event"] = "LoggedOut"
 		mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Logged out for reason %s", mycli.userID, evt.Reason.String())
 
@@ -2136,39 +2001,15 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 
 		dataMap["reason"] = evt.Reason.String()
 
-		// Enviar evento LoggedOut para webhook/RabbitMQ ANTES de matar o canal
-		postMap["instanceToken"] = mycli.Instance.Token
-		postMap["instanceId"] = mycli.userID
-		postMap["instanceName"] = mycli.Instance.Name
-
-		values, err := json.Marshal(postMap)
-		if err != nil {
-			mycli.loggerWrapper.GetLogger(mycli.userID).LogError("[%s] Failed to marshal JSON for LoggedOut event", mycli.userID)
-		} else {
-			var queueName string
-			if _, ok := postMap["event"]; ok {
-				queueName = strings.ToLower(fmt.Sprintf("%s.%s", mycli.userID, postMap["event"]))
-			}
-
-			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] ===== DISPATCHING LOGGEDOUT EVENT ===== Queue: %s", mycli.userID, queueName)
-
-			// Enviar para webhook/RabbitMQ
-			mycli.service.DispatchWebhook(mycli.Instance, queueName, values)
-
-			if mycli.config.AmqpGlobalEnabled || mycli.config.NatsGlobalEnabled {
-				mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Sending LoggedOut to global queues - AMQP: %v, NATS: %v", mycli.userID, mycli.config.AmqpGlobalEnabled, mycli.config.NatsGlobalEnabled)
-				go mycli.service.SendToGlobalQueues(postMap["event"].(string), values, mycli.userID)
-			}
-		}
-
+		mycli.emit(postMap, "")
 		// Para a sessão DEPOIS de enviar o evento. Stop não bloqueia, então o
 		// dispatcher de eventos do whatsmeow não fica travado (antes era um
 		// envio bloqueante num canal sem buffer).
 		mycli.session.Stop(stopReasonLoggedOut)
+		return
 	case *events.ChatPresence:
 		doWebhook = true
 		postMap["event"] = "ChatPresence"
-		mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Chat presence received %+v", mycli.userID, evt)
 	case *events.CallOffer:
 		doWebhook = true
 		postMap["event"] = "CallOffer"
@@ -2296,12 +2137,10 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 		doWebhook = true
 		postMap["event"] = "LabelAssociationChat"
 
-		mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Label association chat received %+v", mycli.userID, evt)
 	case *events.LabelAssociationMessage:
 		doWebhook = true
 		postMap["event"] = "LabelAssociationMessage"
 
-		mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Label association message received %+v", mycli.userID, evt)
 	case *events.Contact:
 		doWebhook = true
 		postMap["event"] = "Contact"
@@ -2375,225 +2214,58 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 	}
 
 	if doWebhook {
+
+		chat := ""
+		switch e := rawEvt.(type) {
+		case *events.Message:
+			chat = e.Info.Chat.String()
+		case *events.Receipt:
+			chat = e.Chat.String()
+		}
+		mycli.emit(postMap, chat)
+	}
+}
+
+func (mycli *MyClient) emit(postMap map[string]any, chat string) {
+	userID := mycli.userID
+	eventType, _ := postMap["event"].(string)
+	if !WantsEvent(mycli.Instance, mycli.config, eventType, chat) {
+		return
+	}
+	if NeedsEventToken(mycli.Instance, mycli.config) {
 		postMap["instanceToken"] = mycli.token
-		postMap["instanceId"] = mycli.userID
-		postMap["instanceName"] = mycli.Instance.Name
-
-		values, err := json.Marshal(postMap)
-		if err != nil {
-			mycli.loggerWrapper.GetLogger(mycli.userID).LogError("[%s] Failed to marshal JSON for queue", mycli.userID)
-			return
-		}
-
-		var queueName string
-		if _, ok := postMap["event"]; ok {
-			queueName = strings.ToLower(fmt.Sprintf("%s.%s", userID, postMap["event"]))
-		}
-
-		// Log webhook dispatch
-		eventType := "unknown"
-		if event, ok := postMap["event"].(string); ok {
-			eventType = event
-		}
-
-		dataSize := len(values)
-		mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] ===== DISPATCHING WEBHOOK ===== Event: %s, Queue: %s, DataSize: %d bytes", mycli.userID, eventType, queueName, dataSize)
-
-		mycli.service.DispatchWebhook(mycli.Instance, queueName, values)
-
-		if mycli.config.AmqpGlobalEnabled || mycli.config.NatsGlobalEnabled {
-			mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Sending to global queues - Event: %s, AMQP: %v, NATS: %v", mycli.userID, eventType, mycli.config.AmqpGlobalEnabled, mycli.config.NatsGlobalEnabled)
-			go mycli.service.SendToGlobalQueues(postMap["event"].(string), values, mycli.userID)
-		}
-	} else {
-		mycli.loggerWrapper.GetLogger(mycli.userID).LogWarn("[%s] ===== WEBHOOK SKIPPED ===== doWebhook=false", mycli.userID)
+	}
+	postMap["instanceId"] = mycli.userID
+	postMap["instanceName"] = mycli.Instance.Name
+	values, err := json.Marshal(postMap)
+	if err != nil {
+		mycli.loggerWrapper.GetLogger(userID).LogError("Event encoding failed (%T)", err)
+		return
+	}
+	mycli.service.DispatchEvent(mycli.Instance, strings.ToLower(userID+"."+eventType), values, eventType, chat)
+	if mycli.config.AmqpGlobalEnabled || mycli.config.NatsGlobalEnabled {
+		go mycli.service.SendToGlobalQueues(eventType, values, userID)
 	}
 }
 
 func (w *whatsmeowService) CallWebhook(instance *instance_model.Instance, queueName string, jsonData []byte) {
-	var data map[string]interface{}
-	if err := json.Unmarshal(jsonData, &data); err != nil {
-		return
-	}
-
-	eventType, ok := data["event"].(string)
-	if !ok {
-		return
-	}
-
-	eventArray := strings.Split(instance.Events, ",")
-
-	var subscriptions []string
-
-	if len(eventArray) < 1 {
-		subscriptions = append(subscriptions, event_types.MESSAGE)
-		subscriptions = append(subscriptions, event_types.SEND_MESSAGE)
-	} else {
-		for _, arg := range eventArray {
-			if !event_types.IsEventType(arg) {
-				w.loggerWrapper.GetLogger(instance.Id).LogWarn("[%s] Message type discarded: %s", instance.Id, arg)
-				continue
-			}
-			if !utils.Find(subscriptions, arg) {
-				subscriptions = append(subscriptions, arg)
-			}
-
+	var data struct {
+		Event string
+		Data  struct {
+			Chat string
+			Info struct{ Chat string }
 		}
 	}
-
-	if contains(subscriptions, "ALL") {
-		w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
+	if json.Unmarshal(jsonData, &data) != nil || data.Event == "" {
+		return
+	}
+	chat := data.Data.Info.Chat
+	if data.Event == "Receipt" {
+		chat = data.Data.Chat
+	}
+	if subscribed(instance.Events, data.Event, chat) {
 		w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		return
 	}
-
-	w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] subscriptions %s eventType %s", instance.Id, subscriptions, eventType)
-
-	switch eventType {
-	case "Message":
-		if contains(subscriptions, "MESSAGE") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		} else {
-			// Forward to GROUP/NEWSLETTER subscribers even without MESSAGE subscription
-			if dataMap, ok := data["data"].(map[string]interface{}); ok {
-				if infoMap, ok := dataMap["Info"].(map[string]interface{}); ok {
-					if chat, ok := infoMap["Chat"].(string); ok {
-						if strings.HasSuffix(chat, "@g.us") && contains(subscriptions, "GROUP") {
-							w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s (Group)", instance.Id, eventType)
-							w.sendToQueueOrWebhook(instance, queueName, jsonData)
-						} else if strings.HasSuffix(chat, "@newsletter") && contains(subscriptions, "NEWSLETTER") {
-							w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s (Newsletter)", instance.Id, eventType)
-							w.sendToQueueOrWebhook(instance, queueName, jsonData)
-						}
-					}
-				}
-			}
-		}
-	case "SendMessage":
-		if contains(subscriptions, "SEND_MESSAGE") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		} else {
-			if dataMap, ok := data["data"].(map[string]interface{}); ok {
-				if infoMap, ok := dataMap["Info"].(map[string]interface{}); ok {
-					if chat, ok := infoMap["Chat"].(string); ok {
-						if strings.HasSuffix(chat, "@g.us") && contains(subscriptions, "GROUP") {
-							w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s (Group)", instance.Id, eventType)
-							w.sendToQueueOrWebhook(instance, queueName, jsonData)
-						} else if strings.HasSuffix(chat, "@newsletter") && contains(subscriptions, "NEWSLETTER") {
-							w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s (Newsletter)", instance.Id, eventType)
-							w.sendToQueueOrWebhook(instance, queueName, jsonData)
-						}
-					}
-				}
-			}
-		}
-	case "Receipt":
-		if contains(subscriptions, "READ_RECEIPT") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		} else {
-			if dataMap, ok := data["data"].(map[string]interface{}); ok {
-				if chat, ok := dataMap["Chat"].(string); ok {
-					if strings.HasSuffix(chat, "@g.us") && contains(subscriptions, "GROUP") {
-						w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s (Group)", instance.Id, eventType)
-						w.sendToQueueOrWebhook(instance, queueName, jsonData)
-					} else if strings.HasSuffix(chat, "@newsletter") && contains(subscriptions, "NEWSLETTER") {
-						w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s (Newsletter)", instance.Id, eventType)
-						w.sendToQueueOrWebhook(instance, queueName, jsonData)
-					}
-				}
-			}
-		}
-	case "Presence":
-		if contains(subscriptions, "PRESENCE") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	case "HistorySync":
-		if contains(subscriptions, "HISTORY_SYNC") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	case "ChatPresence", "Archive":
-		if contains(subscriptions, "CHAT_PRESENCE") || (eventType == "Archive" && contains(subscriptions, "CHAT_SYNC")) {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	case "CallOffer", "CallAccept", "CallTerminate", "CallOfferNotice", "CallRelayLatency":
-		if contains(subscriptions, "CALL") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	case "Connected", "PairSuccess", "TemporaryBan", "AccountReachoutTimelock", "LoggedOut", "ConnectFailure", "Disconnected":
-		if contains(subscriptions, "CONNECTION") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	case "LabelEdit", "LabelAssociationChat", "LabelAssociationMessage":
-		if contains(subscriptions, "LABEL") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	case "Contact", "PushName":
-		if contains(subscriptions, "CONTACT") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	case "Picture":
-		if contains(subscriptions, "PICTURE") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	case "UserAbout":
-		if contains(subscriptions, "USER_ABOUT") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	case "GroupInfo", "JoinedGroup":
-		if contains(subscriptions, "GROUP") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	case "NewsletterJoin", "NewsletterLeave":
-		if contains(subscriptions, "NEWSLETTER") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	case "QRCode", "QRTimeout", "QRSuccess":
-		if contains(subscriptions, "QRCODE") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	case "PasskeyRequest", "PasskeyConfirmation", "PasskeyError":
-		if contains(subscriptions, "PASSKEY") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	case "ButtonClick":
-		if contains(subscriptions, "BUTTON_CLICK") || contains(subscriptions, "MESSAGE") {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-
-	default:
-		// Evento sem caso próprio acima: vale o grupo de globalEventGroup, a mesma
-		// tabela das filas globais, para esta lista não ficar para trás de novo.
-		if group := globalEventGroup(eventType); group != "" && contains(subscriptions, group) {
-			w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Event received of type %s", instance.Id, eventType)
-			w.sendToQueueOrWebhook(instance, queueName, jsonData)
-		}
-	}
-}
-
-func contains(subscriptions []string, event string) bool {
-	for _, sub := range subscriptions {
-		if strings.EqualFold(sub, event) {
-			return true
-		}
-	}
-	return false
 }
 
 func (w *whatsmeowService) sendToQueueOrWebhook(instance *instance_model.Instance, queueName string, jsonData []byte) {
@@ -2603,7 +2275,6 @@ func (w *whatsmeowService) sendToQueueOrWebhook(instance *instance_model.Instanc
 			w.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Failed to send message to rabbitmq: %s", instance.Id, err)
 			return
 		}
-		w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Message sent to rabbitmq successfully", instance.Id)
 	}
 
 	if instance.NatsEnable == "enabled" || instance.NatsEnable == "true" {
@@ -2612,7 +2283,6 @@ func (w *whatsmeowService) sendToQueueOrWebhook(instance *instance_model.Instanc
 			w.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Failed to send message to nats: %s", instance.Id, err)
 			return
 		}
-		w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Message sent to nats successfully", instance.Id)
 	}
 
 	if instance.WebSocketEnable == "enabled" || instance.WebSocketEnable == "true" {
@@ -2621,7 +2291,6 @@ func (w *whatsmeowService) sendToQueueOrWebhook(instance *instance_model.Instanc
 			w.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Failed to send message to websocket: %s", instance.Id, err)
 			return
 		}
-		w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Message sent to websocket successfully", instance.Id)
 	}
 
 	if instance.Webhook != "" && instance.Webhook != "disabled" {
@@ -2630,7 +2299,6 @@ func (w *whatsmeowService) sendToQueueOrWebhook(instance *instance_model.Instanc
 			w.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Failed to send message to webhook: %s", instance.Id, err)
 			return
 		}
-		w.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Message sent to webhook successfully", instance.Id)
 	}
 }
 
@@ -2790,71 +2458,16 @@ func getExtensionFromMimeType(mimeType string) string {
 }
 
 func (w *whatsmeowService) SendToGlobalQueues(eventType string, payload []byte, userId string) {
-	w.loggerWrapper.GetLogger(userId).LogInfo("[%s] Starting sendToGlobalQueues for event: %s", userId, eventType)
-
-	// AMQP: AMQP_SPECIFIC_EVENTS tem prioridade sobre AMQP_GLOBAL_EVENTS
-	if w.config.AmqpGlobalEnabled {
-		var shouldSendToAmqp bool
-		var amqpQueueName string
-
-		// Se AMQP_SPECIFIC_EVENTS estiver configurada, ela tem prioridade
-		if len(w.config.AmqpSpecificEvents) > 0 {
-			w.loggerWrapper.GetLogger(userId).LogInfo("[%s] Using AMQP_SPECIFIC_EVENTS (priority over AMQP_GLOBAL_EVENTS)", userId)
-			// Verifica se o evento específico está na lista
-			if utils.Find(w.config.AmqpSpecificEvents, eventType) {
-				shouldSendToAmqp = true
-				amqpQueueName = strings.ToLower(eventType)
-				w.loggerWrapper.GetLogger(userId).LogInfo("[%s] Event %s found in AMQP_SPECIFIC_EVENTS", userId, eventType)
-			}
-		} else {
-			// Fallback para AMQP_GLOBAL_EVENTS (modo antigo com grupos de eventos)
-			w.loggerWrapper.GetLogger(userId).LogInfo("[%s] Using AMQP_GLOBAL_EVENTS (fallback mode)", userId)
-
-			// Mapeia o evento do Whatsmeow para o tipo de evento global
-			globalEventType := globalEventGroup(eventType)
-			if globalEventType == "" {
-				w.loggerWrapper.GetLogger(userId).LogInfo("[%s] Event %s not mapped to global event type", userId, eventType)
-				return
-			}
-
-			// Verifica se o grupo de eventos está na lista
-			if utils.Find(w.config.AmqpGlobalEvents, globalEventType) {
-				shouldSendToAmqp = true
-				amqpQueueName = strings.ToLower(eventType)
-				w.loggerWrapper.GetLogger(userId).LogInfo("[%s] Event group %s found in AMQP_GLOBAL_EVENTS", userId, globalEventType)
-			}
-		}
-
-		// Envia para RabbitMQ se necessário
-		if shouldSendToAmqp {
-			w.loggerWrapper.GetLogger(userId).LogInfo("[%s] Sending to AMQP queue: %s", userId, amqpQueueName)
-			err := w.rabbitmqProducer.Produce(amqpQueueName, payload, "global", userId)
-			if err != nil {
-				w.loggerWrapper.GetLogger(userId).LogError("[%s] Failed to send message to RabbitMQ global queue %s: %v", userId, amqpQueueName, err)
-			} else {
-				w.loggerWrapper.GetLogger(userId).LogInfo("[%s] Successfully sent message to RabbitMQ global queue %s", userId, amqpQueueName)
-			}
-		} else {
-			w.loggerWrapper.GetLogger(userId).LogInfo("[%s] Event %s not configured for AMQP", userId, eventType)
+	amqp, nats := globalRoutes(w.config, eventType)
+	queue := strings.ToLower(eventType)
+	if amqp {
+		if err := w.rabbitmqProducer.Produce(queue, payload, "global", userId); err != nil {
+			w.loggerWrapper.GetLogger(userId).LogError("AMQP delivery failed for %s (%T)", queue, err)
 		}
 	}
-
-	// NATS: Mantém o comportamento original por enquanto (só NATS_GLOBAL_EVENTS)
-	if w.config.NatsGlobalEnabled {
-		// Mapeia o evento para grupo (necessário para NATS por enquanto)
-		globalEventType := globalEventGroup(eventType)
-
-		// Verifica se o evento está na lista de eventos globais NATS
-		if globalEventType != "" && utils.Find(w.config.NatsGlobalEvents, globalEventType) {
-			queueName := strings.ToLower(eventType)
-			w.loggerWrapper.GetLogger(userId).LogInfo("[%s] Sending to NATS subject: %s", userId, queueName)
-
-			err := w.natsProducer.Produce(queueName, payload, "global", userId)
-			if err != nil {
-				w.loggerWrapper.GetLogger(userId).LogError("[%s] Failed to send message to NATS global subject %s: %v", userId, queueName, err)
-			} else {
-				w.loggerWrapper.GetLogger(userId).LogInfo("[%s] Successfully sent message to NATS global subject %s", userId, queueName)
-			}
+	if nats {
+		if err := w.natsProducer.Produce(queue, payload, "global", userId); err != nil {
+			w.loggerWrapper.GetLogger(userId).LogError("NATS delivery failed for %s (%T)", queue, err)
 		}
 	}
 }

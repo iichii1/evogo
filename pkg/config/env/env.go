@@ -12,6 +12,7 @@ const (
 	GLOBAL_API_KEY          = "GLOBAL_API_KEY"
 	WA_DEBUG                = "DEBUG_ENABLED"
 	LOGTYPE                 = "LOG_TYPE"
+	EVENT_GROUP_DATA        = "EVENT_GROUP_DATA"
 	WEBHOOKFILES            = "WEBHOOK_FILES"
 	CONNECT_ON_STARTUP      = "CONNECT_ON_STARTUP"
 	OS_NAME                 = "OS_NAME"

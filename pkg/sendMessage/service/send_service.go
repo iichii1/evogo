@@ -63,6 +63,7 @@ type SendService interface {
 }
 
 type sendService struct {
+	verified         verifiedRecipients
 	clientPointer    *runtimestate.Map[string, *whatsmeow.Client]
 	whatsmeowService whatsmeow_service.WhatsmeowService
 	config           *config.Config
@@ -513,7 +514,6 @@ func isUnpaired(client *whatsmeow.Client) bool {
 
 func (s *sendService) ensureClientConnected(instanceId string) (*whatsmeow.Client, error) {
 	client := s.clientPointer.Get(instanceId)
-	s.loggerWrapper.GetLogger(instanceId).LogInfo("[%s] Checking client connection status - Client exists: %v", instanceId, client != nil)
 
 	// Instância sem conta pareada: falha na hora. Antes cada tentativa
 	// reconectava e esperava, e o erro "the store doesn't contain a device JID"
@@ -556,14 +556,12 @@ func (s *sendService) ensureClientConnected(instanceId string) (*whatsmeow.Clien
 		return nil, ErrClientDisconnected
 	}
 
-	s.loggerWrapper.GetLogger(instanceId).LogInfo("[%s] Client successfully validated - Connected: %v", instanceId, client.IsConnected())
 	return client, nil
 }
 
 // ensureClientConnectedWithRetry attempts to ensure client connection with automatic reconnection and retry
 func (s *sendService) ensureClientConnectedWithRetry(instanceId string, maxRetries int) (*whatsmeow.Client, error) {
 	for attempt := 1; attempt <= maxRetries; attempt++ {
-		s.loggerWrapper.GetLogger(instanceId).LogInfo("[%s] Connection attempt %d/%d", instanceId, attempt, maxRetries)
 
 		client, err := s.ensureClientConnected(instanceId)
 		if err == nil {
@@ -672,6 +670,11 @@ func (s *sendService) validateAndCheckUserExists(phone string, formatJid *bool, 
 		return types.NewJID("", types.DefaultUserServer), fmt.Errorf("failed to connect client: %w", err)
 	}
 
+	key := recipientSession(instance.Id, phone, client)
+	if cached := s.verified.get(key, time.Now()); cached != "" {
+		raw := false
+		return validateMessageFields(cached, &raw, messageID, participant)
+	}
 	// Use CheckUser approach: formatJid=false by default
 	formatJidForCheck := false
 
@@ -697,11 +700,13 @@ func (s *sendService) validateAndCheckUserExists(phone string, formatJid *bool, 
 		return types.NewJID("", types.DefaultUserServer), rejectInput(fmt.Errorf("number %s is not registered on WhatsApp", phone))
 	}
 
-	s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Number %s verified as valid WhatsApp user, using remoteJID: %s", instance.Id, phone, remoteJID)
-
 	// Validate the remoteJID with formatJid=false for message sending
 	formatJidFalse := false
-	return validateMessageFields(remoteJID, &formatJidFalse, messageID, participant)
+	jid, err := validateMessageFields(remoteJID, &formatJidFalse, messageID, participant)
+	if err == nil {
+		s.verified.set(key, remoteJID, time.Now())
+	}
+	return jid, err
 }
 
 // checkSingleUserExists checks if a single user exists on WhatsApp with the specified formatJid setting
@@ -749,7 +754,6 @@ func (s *sendService) SendText(data *TextStruct, instance *instance_model.Instan
 
 func (s *sendService) sendTextWithRetry(data *TextStruct, instance *instance_model.Instance, maxRetries int) (*MessageSendStruct, error) {
 	for attempt := 1; attempt <= maxRetries; attempt++ {
-		s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] SendText attempt %d/%d", instance.Id, attempt, maxRetries)
 
 		_, err := s.ensureClientConnectedWithRetry(instance.Id, 2)
 		if err != nil {
@@ -791,7 +795,6 @@ func (s *sendService) sendTextWithRetry(data *TextStruct, instance *instance_mod
 			return nil, err
 		}
 
-		s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] SendText successful on attempt %d", instance.Id, attempt)
 		return message, nil
 	}
 
@@ -2390,20 +2393,16 @@ func (s *sendService) SendList(data *ListStruct, instance *instance_model.Instan
 		return nil, err
 	}
 
-	s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] List sent to %s", instance.Id, data.Number)
 	return message, nil
 }
 
 func (s *sendService) SendMessage(instance *instance_model.Instance, msg *waE2E.Message, messageType string, data *SendDataStruct) (*MessageSendStruct, error) {
-	s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] SendMessage called for number: %s, type: %s", instance.Id, data.Number, messageType)
 
 	recipient, err := s.validateAndCheckUserExists(data.Number, data.FormatJid, &data.Quoted.MessageID, &data.Quoted.MessageID, instance)
 	if err != nil {
 		s.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Error validating message fields or user check: %v", instance.Id, err)
 		return nil, err
 	}
-
-	s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Recipient validated: %s (Server: %s)", instance.Id, recipient.String(), recipient.Server)
 
 	var message string
 	if data.Id == "" {
@@ -2656,8 +2655,6 @@ func (s *sendService) SendMessage(instance *instance_model.Instance, msg *waE2E.
 
 	recipient.User = strings.ReplaceAll(recipient.User, "+", "")
 
-	s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Sending message to %s with ID %s", instance.Id, recipient.String(), message)
-
 	// Preparar extra parameters para o envio
 	sendExtra := whatsmeow.SendRequestExtra{ID: message}
 
@@ -2680,11 +2677,10 @@ func (s *sendService) SendMessage(instance *instance_model.Instance, msg *waE2E.
 
 	response, err := client.SendMessage(context.Background(), recipient, msg, sendExtra)
 	if err != nil {
+		s.verified.set(recipientSession(instance.Id, data.Number, client), "", time.Now())
 		s.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Error sending message: %v", instance.Id, err)
 		return nil, explainSendError(err)
 	}
-
-	s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Message sent successfully! ServerID: %d", instance.Id, response.ServerID)
 
 	messageInfo := types.MessageInfo{
 		MessageSource: types.MessageSource{
@@ -2705,6 +2701,9 @@ func (s *sendService) SendMessage(instance *instance_model.Instance, msg *waE2E.
 		MessageContextInfo: quotedContextInfo(data.Quoted),
 	}
 
+	if !whatsmeow_service.WantsEvent(instance, s.config, "SendMessage", recipient.String()) {
+		return messageSent, nil
+	}
 	postMap := make(map[string]interface{})
 	postMap["event"] = "SendMessage"
 
@@ -2712,18 +2711,7 @@ func (s *sendService) SendMessage(instance *instance_model.Instance, msg *waE2E.
 	messageData := make(map[string]interface{})
 	messageData["Info"] = messageSent.Info
 
-	// Convertendo a mensagem para map usando json marshal/unmarshal
-	msgBytes, err := json.Marshal(messageSent.Message)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal message: %v", err)
-	}
-
-	var msgMap map[string]interface{}
-	if err := json.Unmarshal(msgBytes, &msgMap); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal message: %v", err)
-	}
-
-	messageData["Message"] = msgMap
+	messageData["Message"] = messageSent.Message
 	messageData["MessageContextInfo"] = messageSent.MessageContextInfo
 
 	postMap["data"] = messageData
@@ -2761,7 +2749,14 @@ func (s *sendService) SendMessage(instance *instance_model.Instance, msg *waE2E.
 
 		if err == nil {
 			// Acessando o Message do map já convertido
-			messageMap := msgMap
+			var messageMap map[string]any
+			encoded, encodeErr := json.Marshal(messageSent.Message)
+			if encodeErr != nil {
+				return nil, encodeErr
+			}
+			if decodeErr := json.Unmarshal(encoded, &messageMap); decodeErr != nil {
+				return nil, decodeErr
+			}
 			if messageMap == nil {
 				messageMap = make(map[string]interface{})
 			}
@@ -2773,7 +2768,9 @@ func (s *sendService) SendMessage(instance *instance_model.Instance, msg *waE2E.
 		}
 	}
 
-	postMap["instanceToken"] = instance.Token
+	if whatsmeow_service.NeedsEventToken(instance, s.config) {
+		postMap["instanceToken"] = instance.Token
+	}
 	postMap["instanceId"] = instance.Id
 	postMap["instanceName"] = instance.Name
 
@@ -2789,13 +2786,12 @@ func (s *sendService) SendMessage(instance *instance_model.Instance, msg *waE2E.
 		return nil, err
 	}
 
-	s.whatsmeowService.DispatchWebhook(instance, queueName, values)
+	s.whatsmeowService.DispatchEvent(instance, queueName, values, "SendMessage", recipient.String())
 
 	if s.config.AmqpGlobalEnabled || s.config.NatsGlobalEnabled {
 		go s.whatsmeowService.SendToGlobalQueues(postMap["event"].(string), values, instance.Id)
 	}
 
-	s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Message sent to %s", instance.Id, data.Number)
 	return messageSent, nil
 }
 
@@ -2810,24 +2806,13 @@ func (s *sendService) SendCarousel(data *CarouselStruct, instance *instance_mode
 		formatJid = *data.FormatJid
 	}
 
-	var recipient types.JID
-	var ok bool
-	recipient, ok = utils.ParseJID(data.Number)
-	if !ok && formatJid {
-		s.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Error validating message fields", instance.Id)
+	if _, ok := utils.ParseJID(data.Number); !ok && formatJid {
 		return nil, rejectInput(errors.New("invalid phone number"))
-	} else if !ok && !formatJid {
-		recipient = types.JID{
-			User:   data.Number,
-			Server: types.DefaultUserServer,
-		}
 	}
 
 	// Build carousel cards
 	cards := make([]*waE2E.InteractiveMessage, len(data.Cards))
 	messageVersion := int32(1)
-
-	s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Building carousel for %s with %d cards", instance.Id, recipient.String(), len(data.Cards))
 
 	for i, card := range data.Cards {
 		// Each card MUST have both header and body for carousel to work
@@ -2998,7 +2983,6 @@ func (s *sendService) SendCarousel(data *CarouselStruct, instance *instance_mode
 		return nil, err
 	}
 
-	s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] Carousel sent to %s with %d cards", instance.Id, data.Number, len(data.Cards))
 	return message, nil
 }
 
@@ -3202,24 +3186,19 @@ func (s *sendService) sendStatusMedia(client *whatsmeow.Client, data *StatusMedi
 }
 
 func (s *sendService) sendStatusWebhook(messageSent *MessageSendStruct, instance *instance_model.Instance, messageType string) {
+	if !whatsmeow_service.WantsEvent(instance, s.config, "SendStatus", "") {
+		return
+	}
 	postMap := make(map[string]interface{})
 	postMap["event"] = "SendStatus"
 	messageData := make(map[string]interface{})
 	messageData["Info"] = messageSent.Info
-	msgBytes, err := json.Marshal(messageSent.Message)
-	if err != nil {
-		s.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Failed to marshal status message: %v", instance.Id, err)
-		return
-	}
-	var msgMap map[string]interface{}
-	if err := json.Unmarshal(msgBytes, &msgMap); err != nil {
-		s.loggerWrapper.GetLogger(instance.Id).LogError("[%s] Failed to unmarshal status message: %v", instance.Id, err)
-		return
-	}
-	messageData["Message"] = msgMap
+	messageData["Message"] = messageSent.Message
 	messageData["MessageContextInfo"] = messageSent.MessageContextInfo
 	postMap["data"] = messageData
-	postMap["instanceToken"] = instance.Token
+	if whatsmeow_service.NeedsEventToken(instance, s.config) {
+		postMap["instanceToken"] = instance.Token
+	}
 	postMap["instanceId"] = instance.Id
 	postMap["instanceName"] = instance.Name
 
@@ -3230,7 +3209,7 @@ func (s *sendService) sendStatusWebhook(messageSent *MessageSendStruct, instance
 	}
 	// "<instância>.<evento>", como os outros eventos: só "sendstatus" era
 	// descartado pelos produtores, que precisam da instância na frente.
-	s.whatsmeowService.DispatchWebhook(instance, strings.ToLower(instance.Id+".SendStatus"), values)
+	s.whatsmeowService.DispatchEvent(instance, strings.ToLower(instance.Id+".SendStatus"), values, "SendStatus", "")
 	if s.config.AmqpGlobalEnabled || s.config.NatsGlobalEnabled {
 		go s.whatsmeowService.SendToGlobalQueues("SendStatus", values, instance.Id)
 	}

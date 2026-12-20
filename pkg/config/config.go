@@ -28,6 +28,7 @@ type Config struct {
 	GlobalApiKey         string
 	WaDebug              string
 	LogType              string
+	EventGroupData       bool
 	WebhookFiles         bool
 	ConnectOnStartup     bool
 	OsName               string
@@ -375,6 +376,7 @@ func Load() *Config {
 		GlobalApiKey:         globalApiKey,
 		WaDebug:              waDebug,
 		LogType:              logType,
+		EventGroupData:       os.Getenv(config_env.EVENT_GROUP_DATA) == "true",
 		WebhookFiles:         webhookFiles == "true",
 		ConnectOnStartup:     connectOnStartup == "true",
 		OsName:               osName,

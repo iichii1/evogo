@@ -24,7 +24,7 @@ type dispatchRecorder struct {
 	payloads [][]byte
 }
 
-func (d *dispatchRecorder) DispatchWebhook(_ *instance_model.Instance, queueName string, jsonData []byte) {
+func (d *dispatchRecorder) DispatchEvent(_ *instance_model.Instance, queueName string, jsonData []byte, _, _ string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.queues = append(d.queues, queueName)
@@ -41,7 +41,7 @@ func TestSendStatusWebhookUsesTheQueueOfTheInstance(t *testing.T) {
 		config:           &config.Config{},
 		loggerWrapper:    logger_wrapper.NewLoggerManager(&config.Config{LogDirectory: t.TempDir()}),
 	}
-	instance := &instance_model.Instance{Id: "i1", Name: "Instância de teste"}
+	instance := &instance_model.Instance{Id: "i1", Events: "SEND_MESSAGE", Webhook: "http://hook", Name: "Instância de teste"}
 	sent := &MessageSendStruct{
 		Info:    types.MessageInfo{ID: "3EB0STATUS"},
 		Message: &waE2E.Message{Conversation: proto.String("bom dia")},
